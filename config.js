@@ -30,6 +30,8 @@ window.CONFIG = {
   // Niveles de presión pedidos (de 1000 a 500 hPa)
   niveles: [1000, 975, 950, 925, 900, 875, 850, 825, 800, 775, 750, 725,
             700, 675, 650, 625, 600, 575, 550, 525, 500],
+  // Niveles altos (solo temperatura y humedad) para el gráfico completo del sondeo, hasta ~12 km
+  nivelesAltos: [450, 400, 350, 300, 250, 200],
 
   dias: 7,          // hoy + 6
   horaRef: 15,      // hora del % de cada lugar
@@ -110,7 +112,7 @@ window.CONFIG = {
   // Calidad del día (suma ponderada, suman 100). "viento" = niveles por encima del despegue.
   // La llave de despegue (0 a 1) es el peor de: dirección y velocidad en el despegue,
   // racha en el suelo y lluvia 12–18 hs. Si no se puede despegar, el lugar da 0%.
-  pesos: { viento: 30, sondeo: 25, techo: 25, nubes: 20 },
+  pesos: { viento: 30, nubes: 30, sondeo: 20, techo: 20 },
 
   umbrales: {
     // Viento: puntaje completo dentro del sector y hasta "max";
@@ -123,6 +125,8 @@ window.CONFIG = {
     // Nubes (% de cobertura). Pesos internos dentro del parámetro nubes.
     nubesBajas: 60, nubesMedias: 70, nubesAltas: 80,
     pesoNubes: { bajas: 0.5, medias: 0.3, altas: 0.2 },
+    cubiertoTotal: 95,         // % de nubosidad total: cielo cubierto...
+    factorCubierto: 0.49,      // ...el % del lugar se multiplica por esto (queda por debajo de 50%)
 
     // Lluvia acumulada 12–18 hs (mm)
     lluviaOk: 5, lluviaCero: 10,
@@ -137,6 +141,7 @@ window.CONFIG = {
     lclMetrosPorGrado: 125,
     lapsoMezcla: 7,            // °C/km: capa de mezcla mientras la T baje al menos esto
     suavizarTecho: true,       // mediana de hora anterior, actual y siguiente
+    usarCapaLimite: true,      // promediar el tope térmico con la capa límite del modelo
 
     // Solo para metodoTecho "rocio" (GFS)
     techoBuscarDesde: 200,     // m sobre el terreno
@@ -165,12 +170,32 @@ window.CONFIG = {
     termicaPlenaHasta: 0.8,     // ...y desde donde empieza a apagarse hasta 0 en el techo
     hundimientoParapente: 1.1,  // caída del parapente girando (m/s), se resta al ascenso
 
-    // Resumen
-    capeSobredesarrollo: 1000, // J/kg
+    // Resumen del día
+    resumenMaxFrases: 7,       // si hay más avisos, se omiten primero nubes y cambios de viento menores
+    capeSobredesarrollo: 1000, // J/kg: CAPE desde el que hay nubes de evolución...
+    liTormenta: -2,            // ...y con índice de levantamiento ≤ esto, tormentas posibles
+    liTormentaFuerte: -4,      // ≤ esto (o CAPE ≥ capeTormentaFuerte): tormentas probables
+    capeTormentaFuerte: 2000,
+    cinAlto: 40,               // J/kg: "tapa" que frena las térmicas (débiles e intermitentes)
+    termicaBuena: 1.5,         // m/s de aire: térmica aprovechable para planificar el vuelo
+    termicaFuerte: 3,          // m/s de aire: térmica fuerte
+    cizallaKmh: 15,            // km/h de diferencia de viento entre alturas cercanas (≤ 600 m)...
+    cizallaDir: 60,            // ...o grados de giro, con viento ≥ 10 km/h en ambas
+    probLluviaAviso: 40,       // % de probabilidad para avisar lluvia aunque los mm sean pocos
+    surBajaTemp: 3,            // Entrada de Sur: en 3 h la temperatura baja al menos esto (°C)...
+    surSubeVel: 10,            // ...y el viento sube esto (km/h) o las rachas llegan a surRacha
+    surRacha: 30,
     cambioVel: 10,             // km/h en 2 h
     cambioDir: 45,             // grados en 2 h
     lluviaHoraAviso: 0.5,      // mm acumulados para avisar "Lluvia acum." en el resumen
     lluviaHoraMin: 0.1,        // mm/h para contar una hora como "con lluvia"
+
+    // Esperas de descarga (segundos)
+    esperaPagaSeg: 15,         // API paga: si no responde, pasa a la gratuita
+    esperaGratisSeg: 20,       // API gratuita (un reintento si hay tiempo)
+    esperaMaxModeloSeg: 40,    // tope total por modelo
+    esperaExtraSeg: 10,        // consulta extra (calor, capa límite, etc.)
+    modelosParaMostrar: 5,     // con estos modelos se muestra un adelanto mientras llegan los demás
 
     // Confianza
     confAlta: { modelos: 5, dirSpread: 30, velSigma: 5 },

@@ -237,3 +237,7 @@ main { padding: 8px; }
 .chip[data-act="lugar"] { cursor: pointer; }
 @keyframes resaltar { 0%, 60% { box-shadow: 0 0 0 3px var(--acc); } 100% { box-shadow: 0 0 0 0 transparent; } }
 .card.resaltar { animation: resaltar 1.6s ease-out; }
+/* Sondeo completo (tercio derecho) y motivo de no volable */
+.svg-sondeo .zona { fill: rgba(15, 92, 110, .10); }
+.svg-sondeo .div { stroke: var(--ln); stroke-width: 1; }
+.motivo { margin: 6px 0 0; font-size: 13px; line-height: 1.35; }

@@ -10,6 +10,7 @@
   const DIR16 = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
                  "S", "SSO", "SO", "OSO", "O", "ONO", "NO", "NNO"];
   const NIVELES_STD = [1000, 975, 950, 925, 900, 850, 800, 700, 600, 500];
+  const NIVELES_STD_ALTOS = [400, 300, 250, 200];
   const NOMBRE_MODELO = {
     icon_seamless: "ICON", gfs_seamless: "GFS", meteofrance_seamless: "Météo-France",
     ecmwf_ifs025: "ECMWF", ukmo_seamless: "UKMO", gem_seamless: "GEM",
@@ -89,6 +90,10 @@
         `wind_direction_${p}hPa`, `geopotential_height_${p}hPa`);
       if (!reducido) v.push(`cloud_cover_${p}hPa`);
     });
+    // Niveles altos, solo para el gráfico completo del sondeo
+    (C.nivelesAltos || []).filter((p) => !reducido || NIVELES_STD_ALTOS.includes(p)).forEach((p) => {
+      v.push(`temperature_${p}hPa`, `relative_humidity_${p}hPa`, `geopotential_height_${p}hPa`);
+    });
     return v;
   }
 
@@ -104,9 +109,9 @@
 
   const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  async function pedir(url) {
+  async function pedir(url, ms) {
     const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), 45000);
+    const t = setTimeout(() => ctl.abort(), ms || 20000);
     try {
       const r = await fetch(url, { signal: ctl.signal });
       let j = null;
@@ -137,8 +142,9 @@
     return e;
   }
 
-  // Consulta aparte y chica: calor sensible del suelo y radiación solar (para la térmica).
-  // Si el modelo no tiene alguna variable, se prueba solo con la radiación; si falla, se ignora.
+  // Consulta aparte y chica: calor del suelo y radiación (térmica), capa límite (techo),
+  // CIN, índice de levantamiento y código de tiempo (resumen), probabilidad de lluvia y
+  // nubosidad total. Si falla, se prueba solo con la radiación; si falla también, se ignora.
   function urlExtra(modelo, vars) {
     const lat = C.lugares.map((l) => l.lat).join(",");
     const lon = C.lugares.map((l) => l.lon).join(",");
@@ -147,19 +153,24 @@
       `&models=${modelo}&timezone=${encodeURIComponent(TZ)}&forecast_days=${C.dias}`;
   }
   async function descargarExtra(modelo, srv) {
-    for (const vars of [["sensible_heat_flux", "shortwave_radiation"], ["shortwave_radiation"]]) {
-      const res = await pedir(conServidor(urlExtra(modelo, vars), srv));
+    const todas = ["sensible_heat_flux", "shortwave_radiation", "boundary_layer_height",
+      "convective_inhibition", "lifted_index", "weather_code", "precipitation_probability", "cloud_cover"];
+    for (const vars of [todas, ["shortwave_radiation", "cloud_cover", "weather_code"], ["shortwave_radiation"]]) {
+      const res = await pedir(conServidor(urlExtra(modelo, vars), srv), U.esperaExtraSeg * 1000);
       if (res.status === 200 && res.json) return Array.isArray(res.json) ? res.json : [res.json];
       if (res.status !== 400) return null;
     }
     return null;
   }
 
-  async function descargarModeloEn(modelo, aviso, srv) {
+  async function descargarModeloEn(modelo, aviso, srv, limite) {
     const paga = srv.tipo === "paga";
     let reducido = false;
     for (let intento = 0; intento < 4; intento++) {
-      const res = await pedir(conServidor(urlModelo(modelo, reducido), srv));
+      const resta = limite - Date.now();
+      if (resta < 3000) throw new Error("no respondió a tiempo");
+      const espera = Math.min((paga ? U.esperaPagaSeg : U.esperaGratisSeg) * 1000, resta);
+      const res = await pedir(conServidor(urlModelo(modelo, reducido), srv), espera);
       if (res.status === 200 && res.json) {
         let extra = null;
         try { extra = await descargarExtra(modelo, srv); } catch (e) { extra = null; }
@@ -172,25 +183,29 @@
         for (let s = 65; s > 0; s--) { aviso(`Límite de la API: reintento en ${s} s`); await esperar(1000); }
         continue;
       }
-      if (res.status === 0 && intento < (paga ? 1 : 2)) { await esperar(2000); continue; }
+      if (res.status === 0 && !paga && intento < 1) { await esperar(1000); continue; }
       throw errorCon(res);
     }
     throw new Error("no respondió");
   }
 
+  // Cada modelo tiene un tope total de espera (esperaMaxModeloSeg); la API paga, si
+  // no responde, pasa enseguida a la gratuita.
   async function descargarModelo(modelo, aviso) {
+    const limite = Date.now() + U.esperaMaxModeloSeg * 1000;
     if (claveApi() && !pagaDeshabilitada) {
       try {
-        return await descargarModeloEn(modelo, aviso, servPaga());
+        return await descargarModeloEn(modelo, aviso, servPaga(), limite);
       } catch (e) {
         if (e.status === 401 || e.status === 403) pagaDeshabilitada = true;
       }
     }
-    return descargarModeloEn(modelo, aviso, SERV_GRATIS);
+    return descargarModeloEn(modelo, aviso, SERV_GRATIS, Math.max(limite, Date.now() + U.esperaGratisSeg * 1000));
   }
 
-  async function descargarTodo(onProg) {
+  async function descargarTodo(onProg, onParcial) {
     const ok = {}, err = {}, estado = {};
+    let parcialHecho = false;
     const cola = C.modelos.slice();
     let hechos = 0;
     C.modelos.forEach((m) => (estado[m] = "espera"));
@@ -208,6 +223,11 @@
         }
         hechos++;
         onProg(hechos, estado);
+        // Con suficientes modelos se muestra un adelanto mientras llegan los demás
+        if (onParcial && !parcialHecho && hechos < C.modelos.length && Object.keys(ok).length >= U.modelosParaMostrar) {
+          parcialHecho = true;
+          try { onParcial(Object.assign({}, ok)); } catch (e) { /* el adelanto no debe cortar la descarga */ }
+        }
       }
     }
     await Promise.all([trabajador(), trabajador(), trabajador()]);
@@ -293,6 +313,27 @@
     return niv;
   }
 
+  // Niveles altos (solo T y rocío, para el gráfico completo del sondeo)
+  function perfilAltoModelo(h, t, nivBajo) {
+    const g = (k) => { const a = h[k]; return a && esNum(a[t]) ? a[t] : null; };
+    const ref = nivBajo.filter((o) => esNum(o.z)).pop();
+    return (C.nivelesAltos || []).map((p) => {
+      let z = g(`geopotential_height_${p}hPa`);
+      if (!esNum(z)) z = ref ? zISA(p) + (ref.z - zISA(ref.p)) : zISA(p);
+      const T = g(`temperature_${p}hPa`), RH = g(`relative_humidity_${p}hPa`);
+      return { z, T, Td: rocio(T, esNum(RH) ? Math.max(0, Math.min(100, RH)) : null) };
+    });
+  }
+
+  // Moda (valor más repetido) para el código de tiempo
+  function moda(a) {
+    const c = {};
+    a.filter(esNum).forEach((x) => (c[x] = (c[x] || 0) + 1));
+    let mejor = null;
+    Object.keys(c).forEach((k) => { if (mejor === null || c[k] > c[mejor] || (c[k] === c[mejor] && +k > +mejor)) mejor = k; });
+    return mejor === null ? null : +mejor;
+  }
+
   function superficieModelo(h, t) {
     const g = (k) => { const a = h[k]; return a && esNum(a[t]) ? a[t] : null; };
     return {
@@ -326,7 +367,16 @@
       ch: r1(sv("ch")), cape: esNum(sv("cape")) ? Math.round(sv("cape")) : null,
       rad: esNum(sv("rad")) ? Math.round(sv("rad")) : null,
       calor: esNum(sv("calor")) ? Math.round(sv("calor")) : null,
+      blh: esNum(sv("blh")) ? Math.round(sv("blh")) : null,
+      cin: esNum(mediana(sups.map((s) => (esNum(s.cin) ? Math.abs(s.cin) : null)))) ? Math.round(mediana(sups.map((s) => (esNum(s.cin) ? Math.abs(s.cin) : null)))) : null,
+      li: r1(sv("li")),
+      code: moda(sups.map((s) => s.code)),
+      prob: esNum(sv("prob")) ? Math.round(sv("prob")) : null,
+      cct: esNum(sv("cct")) ? Math.round(sv("cct")) : null,
     };
+    // Por modelo, para probabilidades por acuerdo entre modelos (tormentas)
+    const conv = sups.map((s) => [esNum(s.cape) ? Math.round(s.cape) : null, r1(s.li),
+      esNum(s.code) ? s.code : null, esNum(s.cin) ? Math.round(Math.abs(s.cin)) : null]);
 
     // Viento de cada modelo en los niveles configurados (para la confianza)
     const vm = {};
@@ -338,7 +388,13 @@
         return esNum(o.ws) && esNum(o.u) ? [r1(o.ws), r1(deUV(o.u, o.v))] : null;
       }).filter(Boolean);
     });
-    return { niv, sup, vm, nm: perfiles.length };
+    // Niveles altos: mediana entre modelos
+    const altos = (C.nivelesAltos || []).map((p, k) => {
+      const col = perfiles.map((pr) => pr.altos && pr.altos[k]).filter(Boolean);
+      const z = mediana(col.map((o) => o.z)), T = mediana(col.map((o) => o.T)), Td = mediana(col.map((o) => o.Td));
+      return esNum(z) && esNum(T) ? [Math.round(z), r1(T), r1(Td)] : null;
+    }).filter(Boolean);
+    return { niv, sup, vm, nm: perfiles.length, conv, altos };
   }
 
   function procesar(ok) {
@@ -389,12 +445,18 @@
             const g = (key) => (he[key] && esNum(he[key][ke]) ? he[key][ke] : null);
             s.rad = g("shortwave_radiation");
             s.shf = g("sensible_heat_flux");
+            s.blh = g("boundary_layer_height");
+            s.cin = g("convective_inhibition");
+            s.li = g("lifted_index");
+            s.code = g("weather_code");
+            s.prob = g("precipitation_probability");
+            s.cct = g("cloud_cover");
           }
           s.calor = calorSuelo(s.shf, s.rad);
           if (Object.values(s).some(esNum)) sups.push(s);
           const pr = perfilModelo(x.d.hourly, k);
           if (!pr.some((o) => esNum(o.T))) return;
-          perfiles.push({ m: x.m, niv: pr });
+          perfiles.push({ m: x.m, niv: pr, altos: perfilAltoModelo(x.d.hourly, k, pr) });
           tm[x.m] = {
             s: r1(s.T),
             sd: r1(rocio(s.T, s.RH)),
@@ -629,7 +691,7 @@
   //    (o la capa de mezcla, si es más alta);
   //  - base de cúmulos: 125 m por cada °C de diferencia entre T y rocío en el suelo;
   //  - techo = el más bajo de los dos.
-  function techoExperto(pts, elev) {
+  function techoExperto(pts, elev, blh) {
     const g = pts[0];
     if (!g || pts.length < 2) return { z: elev, tipo: "sin" };
     const T0 = g.T + U.techoExcesoParcela, z0 = g.z;
@@ -655,6 +717,8 @@
       zMezcla = pts[i].z;
     }
     zTerm = Math.max(zTerm, zMezcla);
+    // Capa límite del modelo (sobre el suelo): se promedia con el tope térmico calculado
+    if (esNum(blh) && blh > 50 && U.usarCapaLimite) zTerm = (zTerm + elev + blh) / 2;
     const zBase = esNum(g.Td) ? z0 + U.lclMetrosPorGrado * Math.max(0, g.T - g.Td) : Infinity;
     if (Math.min(zTerm, zBase) <= elev + 100) return { z: elev, tipo: "sin", zTerm, zBase };
     if (zBase < zTerm) return { z: zBase, tipo: "cumulos", zTerm, zBase };
@@ -666,7 +730,7 @@
     const H = SL.horas[`${fecha}T${pad(hora)}`];
     if (!H) return null;
     if (U.metodoTecho === "rocio") return calcularTecho(puntosSondeo(H, SL.elev).pts, SL.elev);
-    return techoExperto(puntosSondeo(H, SL.elev, true).pts, SL.elev);
+    return techoExperto(puntosSondeo(H, SL.elev, true).pts, SL.elev, H.sup.blh);
   }
 
   // Suavizado: mediana de la hora anterior, la actual y la siguiente
@@ -765,7 +829,10 @@
     const P = C.pesos;
     const sumaP = Object.values(P).reduce((s, x) => s + x, 0) || 1;
     const calidad = Object.keys(P).reduce((s, k) => s + P[k] * (calidadPartes[k] ?? 1), 0) / sumaP;
-    const pct = Math.round(100 * calidad * llave);
+    // Cielo cubierto (95–100% de nubosidad total): el lugar queda por debajo de 50%
+    const cct = esNum(H.sup.cct) ? H.sup.cct : Math.max(...[H.sup.cl, H.sup.cm, H.sup.ch].filter(esNum), 0);
+    const cubierto = cct >= U.cubiertoTotal;
+    const pct = Math.round(100 * calidad * llave * (cubierto ? U.factorCubierto : 1));
     const partes = { despegue: sDespegue, ...calidadPartes, lluvia: sLluvia };
 
     // Razones (lo que no cumple)
@@ -793,7 +860,7 @@
     if (sLluvia < 0.999) razones.push(`Lluvia acum.: ${fmt1(mm)} mm`);
 
     return {
-      hora, pct, partes, calidad, llave, razones, techo, zMin, sondeo, fuente, pts, evals, base,
+      hora, pct, partes, calidad, llave, razones, cubierto, cct, rachaFuerte, techo, zMin, sondeo, fuente, pts, evals, base,
       ptsMed: puntosSondeo(H, elev, true).pts,
       termicas: (term = termicas(H, elev, techo.z)),
       zVol: alturaVolable(term, H, elev),
@@ -825,6 +892,7 @@
   // -------------------------------------------------------------------
   // Resumen del día (9 a 18 hs)
   // -------------------------------------------------------------------
+  const enRango = (a, b) => (a === b ? `${a} hs` : `${a} a ${b} hs`);
   function rangos(horas) {
     const out = [];
     horas.forEach((h) => {
@@ -834,71 +902,164 @@
     return out.map(([a, b]) => (a === b ? `${a} hs` : `${a} a ${b} hs`));
   }
 
-  // Resumen en dos partes: { h15: frases de la hora de referencia, resto: avisos del
-  // resto del día }. Cada frase es [palabra principal, resto] (la principal va en negrita).
-  function resumenDia(an) {
-    const ref = an[C.horaRef];
-    if (!ref) return { h15: [["Sin datos", "."]], resto: [] };
-    const P15 = [], F = [];
-    const hs = Object.keys(an).map(Number).sort((a, b) => a - b);
-
-    // A la hora de referencia
-    P15.push([etiquetaTecho(ref.techo), `: ${fmtTecho(ref.techo)}.`]);
-    P15.push(["Altura volable", `: ${fmtVolable(ref.zVol)}.`]);
-    if (esNum(ref.H.sup.gust)) {
-      const g = Math.round(ref.H.sup.gust);
-      P15.push(["Racha", ` en el suelo: ${g} km/h${ref.H.sup.gust >= U.rachaSueloMax ? ` (supera ${U.rachaSueloMax})` : ""}.`]);
-    }
-
-    // Resto del día: evolución del techo
-    let mejor = null;
-    hs.filter((h) => h > C.horaRef).forEach((h) => {
-      if (!mejor || an[h].techo.z > mejor.techo.z) mejor = an[h];
+  // ---------------- Resumen del día ----------------
+  // Térmica en la parte plena de la capa (velocidad del aire, m/s)
+  function termicaPlena(a) {
+    const t = a.termicas || {};
+    if (esNum(t._wEst)) return t._wEst * U.factorNucleo;
+    const vals = Object.keys(t).filter((k) => k[0] !== "_").map((k) => t[k] + U.hundimientoParapente);
+    return vals.length ? Math.max(...vals) : 0;
+  }
+  // Tramo contiguo más largo de una lista ordenada de horas
+  function tramoMasLargo(horas) {
+    let mejor = null, act = null;
+    horas.forEach((h) => {
+      if (act && h === act[1] + 1) act[1] = h; else act = [h, h];
+      if (!mejor || act[1] - act[0] > mejor[1] - mejor[0]) mejor = [act[0], act[1]];
     });
-    if (mejor && mejor.techo.z > ref.techo.z + 200) {
-      F.push([etiquetaTecho(mejor.techo), ` sube a ${fmtM(mejor.techo.z)} a las ${mejor.hora} hs.`]);
+    return mejor;
+  }
+  const esSur = (wd) => esNum(wd) && wd >= 168.75 && wd <= 236.25; // S, SSO, SO
+  const fmtProb = (p) => `prob. ${Math.round(p / 10) * 10}%`;
+
+  // Cizalladura: mayor diferencia de viento entre alturas cercanas (≤ 600 m), del despegue al techo
+  function cizalla(a) {
+    const niv = a.H.niv.filter((n) => esNum(n.z) && n.z > a.elev + 10 && n.z <= a.techo.z + 1 && esNum(n.ws) && esNum(n.wd))
+      .sort((x, y) => x.z - y.z);
+    let mejor = null;
+    for (let i = 0; i < niv.length; i++) {
+      for (let j = i + 1; j < niv.length && niv[j].z - niv[i].z <= 600; j++) {
+        const [u1, v1] = aUV(niv[i].ws, niv[i].wd), [u2, v2] = aUV(niv[j].ws, niv[j].wd);
+        const dv = Math.hypot(u2 - u1, v2 - v1);
+        const giro = niv[i].ws >= 10 && niv[j].ws >= 10 ? angDiff(niv[i].wd, niv[j].wd) : 0;
+        if ((dv >= U.cizallaKmh || giro >= U.cizallaDir) && (!mejor || dv > mejor.dv)) mejor = { a: niv[i], b: niv[j], dv };
+      }
+    }
+    return mejor;
+  }
+
+  // Riesgo convectivo de una hora: 0 nada, 1 nubes de evolución, 2 tormentas posibles, 3 probables
+  function riesgoConvectivo(a) {
+    const s = a.H.sup;
+    const tapa = esNum(s.cin) && s.cin >= U.cinAlto * 2.5;
+    if (esNum(s.code) && s.code >= 95) return 3;
+    if (!esNum(s.cape) || s.cape < U.capeSobredesarrollo) return 0;
+    if (!esNum(s.li)) return a.techo.tipo === "cumulos" || a.techo.tipo === "humedo" ? 1 : 0;
+    if (!tapa && s.li <= U.liTormenta) return s.li <= U.liTormentaFuerte || s.cape >= U.capeTormentaFuerte ? 3 : 2;
+    return 1;
+  }
+  // Probabilidad de tormenta: % de modelos con CAPE alto e inestabilidad, o con código de tormenta
+  function probTormenta(a) {
+    const conv = a.H.conv || [];
+    const conLi = conv.filter((c) => esNum(c[1]) || esNum(c[2]));
+    if (!conLi.length) return null;
+    const si = conLi.filter((c) => (esNum(c[2]) && c[2] >= 95) || (esNum(c[0]) && c[0] >= U.capeSobredesarrollo && esNum(c[1]) && c[1] <= U.liTormenta));
+    return (100 * si.length) / conLi.length;
+  }
+
+  // Devuelve frases [palabra principal, texto]. La principal va en negrita.
+  function resumenDia(an, SL, fecha) {
+    const ref = an[C.horaRef];
+    if (!ref) return [["Sin datos", "."]];
+    const hs = Object.keys(an).map(Number).sort((a, b) => a - b);
+    const F = []; // [palabra, texto, prioridad para omitir: 0 nunca, mayor = se omite antes]
+
+    // Ventana volable y plan de vuelo
+    const vol = hs.filter((h) => an[h].pct >= 50);
+    if (vol.length) {
+      const buenas = vol.filter((h) => termicaPlena(an[h]) >= U.termicaBuena && riesgoConvectivo(an[h]) < 2 &&
+        !(esNum(an[h].H.sup.pp) && an[h].H.sup.pp >= U.lluviaHoraMin));
+      const plan = tramoMasLargo(buenas);
+      const rv = rangos(vol);
+      let t = vol.length === 1 ? `: solo a las ${vol[0]} hs` : `: ${rv.join(", ")}`;
+      if (plan && !(rv.length === 1 && plan[0] === vol[0] && plan[1] === vol[vol.length - 1])) {
+        t += plan[0] === plan[1] ? `; planificá el vuelo a las ${plan[0]} hs` : `; planificá el vuelo entre ${plan[0]} y ${plan[1]} hs`;
+      }
+      F.push(["Ventana volable", t + ".", 0]);
     } else {
-      const baja = hs.filter((h) => h > C.horaRef).map((h) => an[h]).find((a) => a.techo.z < ref.techo.z - 300);
-      if (baja) F.push([etiquetaTecho(baja.techo), ` baja a ${fmtM(baja.techo.z)} a las ${baja.hora} hs.`]);
+      F.push(["Sin ventana volable", ".", 0]);
     }
 
-    // Ventana volable
-    const vol = hs.filter((h) => an[h].pct >= 50);
-    F.push(vol.length ? ["Ventana volable", `: ${rangos(vol).join(", ")}.`] : ["Sin ventana volable", "."]);
-
-    // Viento en el despegue
+    // Despegue
     const despegue = (a) => a.base;
     const manana = hs.filter((h) => h < C.horaRef && h >= 11 && despegue(an[h]) && despegue(an[h]).sDir === 0);
-    if (manana.length) F.push(["Viento despegue", `: no útil hasta las ${manana[manana.length - 1]} hs.`]);
+    if (manana.length) F.push(["Viento despegue", `: no útil hasta las ${manana[manana.length - 1]} hs.`, 1]);
     const post = hs.filter((h) => h > C.horaRef).find((h) => despegue(an[h]) && despegue(an[h]).sDir === 0);
     if (post) {
       const b = despegue(an[post]);
-      F.push(["Cambio viento despegue", `: desde las ${post} hs pasa a ${dirLabel(b.wd)} ${Math.round(b.ws)} km/h (${fmtM(b.z)}), fuera de las direcciones útiles.`]);
+      F.push(["Cambio viento despegue", `: desde las ${post} hs pasa a ${dirLabel(b.wd)} ${Math.round(b.ws)} km/h (${fmtM(b.z)}), fuera de las direcciones útiles.`, 0]);
     } else {
       const fuerte = hs.filter((h) => h > C.horaRef).find((h) => despegue(an[h]) && despegue(an[h]).sVel === 0);
-      if (fuerte) F.push(["Cambio viento despegue", `: sube a ${Math.round(despegue(an[fuerte]).ws)} km/h desde las ${fuerte} hs.`]);
+      if (fuerte) F.push(["Cambio viento despegue", `: sube a ${Math.round(despegue(an[fuerte]).ws)} km/h desde las ${fuerte} hs.`, 0]);
     }
 
-    // Cambios bruscos (cada 2 h) en los niveles configurados
-    const cambios = [];
+    // Viento: cambios bruscos y cizalladura
+    const vtxt = [];
     for (const h of hs) {
       const a = an[h], b = an[h + 2];
-      if (!b) continue;
-      a.evals.forEach((ea) => {
+      if (!b || vtxt.length >= 1) continue;
+      for (const ea of a.evals) {
         const eb = b.evals.find((e) => e.p === ea.p);
-        if (!eb) return;
+        if (!eb) continue;
         const dv = Math.abs(eb.ws - ea.ws);
         const dd = esNum(ea.wd) && esNum(eb.wd) && ea.ws >= 8 && eb.ws >= 8 ? angDiff(ea.wd, eb.wd) : 0;
-        if ((dv >= U.cambioVel || dd >= U.cambioDir) && cambios.length < 2 && !cambios.some((c) => c.p === ea.p)) {
-          cambios.push({ p: ea.p });
-          F.push(["Cambio brusco", ` a ${fmtM(ea.z)} entre las ${h} y las ${h + 2} hs: de ${dirLabel(ea.wd)} ${Math.round(ea.ws)} a ${dirLabel(eb.wd)} ${Math.round(eb.ws)} km/h.`]);
+        if (dv >= U.cambioVel || dd >= U.cambioDir) {
+          vtxt.push(`cambio brusco a ${fmtM(ea.z)} entre las ${h} y las ${h + 2} hs (de ${dirLabel(ea.wd)} ${Math.round(ea.ws)} a ${dirLabel(eb.wd)} ${Math.round(eb.ws)} km/h)`);
+          break;
         }
-      });
+      }
+    }
+    const horasCiz = [C.horaRef].concat(vol.filter((h) => h !== C.horaRef));
+    let ciz = null;
+    for (const h of horasCiz) { if (an[h] && (ciz = cizalla(an[h]))) break; }
+    if (ciz) vtxt.push(`cizalladura entre ${fmtM(ciz.a.z)} y ${fmtM(ciz.b.z)} (de ${dirLabel(ciz.a.wd)} ${Math.round(ciz.a.ws)} a ${dirLabel(ciz.b.wd)} ${Math.round(ciz.b.ws)} km/h)`);
+    if (vtxt.length) F.push(["Viento", `: ${vtxt.join("; ")}.`, ciz ? 1 : 2]);
+
+    // Sondeo: arranque, fuerza y turbulencia de las térmicas
+    const arranque = hs.find((h) => termicaPlena(an[h]) >= U.alturaVolableUmbral && an[h].techo.z - an[h].elev >= 300);
+    if (arranque === undefined) {
+      F.push(["Sondeo", ": térmicas muy débiles o nulas.", 1]);
+    } else {
+      const partes = [];
+      let finTapa = null;
+      for (const h of hs.filter((x) => x >= arranque)) {
+        const cin = an[h].H.sup.cin;
+        if (esNum(cin) && cin >= U.cinAlto) finTapa = h; else break;
+      }
+      partes.push(finTapa !== null ? `térmicas débiles e intermitentes hasta ~${finTapa + 1} hs` : `térmicas desde ~${arranque} hs`);
+      const fuertes = tramoMasLargo(hs.filter((h) => (finTapa === null || h > finTapa) && termicaPlena(an[h]) >= U.termicaBuena));
+      if (fuertes) {
+        const vals = [];
+        for (let h = fuertes[0]; h <= fuertes[1]; h++) vals.push(termicaPlena(an[h]));
+        const med = Math.round(mediana(vals) * 2) / 2, max = Math.max(...vals);
+        let t = `${fuertes[0] === fuertes[1] ? "a las " + fuertes[0] + " hs" : "de " + enRango(fuertes[0], fuertes[1])}, ${fmt1(med).replace(",0", "")} m/s`;
+        if (max >= U.termicaFuerte) t += ", fuertes";
+        const vientoArriba = Math.max(0, ...an[fuertes[0]].evals.map((e) => e.ws));
+        if (ciz) t += `, algo rotas arriba de ${fmtM(ciz.a.z)}`;
+        else if (max >= U.termicaFuerte && vientoArriba >= 25) t += ", turbulentas";
+        partes.push(t);
+      }
+      if (ref.sondeo && ref.sondeo.okT === false) partes.push("capa poco inestable");
+      F.push(["Sondeo", `: ${partes.join("; ")}.`, 1]);
+    }
+
+    // Techo (altura volable) y su evolución
+    const hsT = (vol.length ? hs.filter((h) => h >= vol[0] && h <= vol[vol.length - 1]) : hs.filter((h) => h >= 11 && h <= 17))
+      .filter((h) => esNum(an[h].zVol));
+    if (hsT.length) {
+      const z0 = an[hsT[0]].zVol;
+      let hMax = hsT[0];
+      hsT.forEach((h) => { if (an[h].zVol > an[hMax].zVol) hMax = h; });
+      const zMax = an[hMax].zVol;
+      let t = zMax - z0 >= 200
+        ? `: sube de ${fmtM(z0)} (${hsT[0]} hs) a ${fmtM(zMax)} (${hMax} hs)`
+        : `: ~${fmtM(zMax)} ${hsT.length === 1 ? "a las " + hsT[0] + " hs" : "de " + enRango(hsT[0], hsT[hsT.length - 1])}`;
+      const baja = hs.filter((h) => h > hMax).find((h) => esNum(an[h].zVol) && an[h].zVol < zMax - 300);
+      if (baja) t += `; baja a ${fmtM(an[baja].zVol)} a las ${baja} hs`;
+      F.push(["Techo", t + ".", 1]);
     }
 
     // Nubes
-    // Altura referencial de la capa: el nivel más nublado dentro de su franja
-    // (bajas: hasta 3 km; medias: 3 a 8 km; altas: desde 8 km, por encima de los niveles pedidos)
     const alturaCapa = (a, desde, hasta) => {
       let mejor = null;
       a.H.niv.forEach((n) => {
@@ -914,26 +1075,126 @@
       if (esNum(s.ch) && s.ch > U.nubesAltas) return `nubes altas ${Math.round(s.ch)}% ~8.000 m o más`;
       return null;
     };
+    const ntxt = [];
+    const niebla = hs.filter((h) => esNum(an[h].H.sup.code) && (an[h].H.sup.code === 45 || an[h].H.sup.code === 48));
+    if (niebla.length) ntxt.push(niebla[0] === hs[0] ? `niebla hasta ~${niebla[niebla.length - 1] + 1} hs` : `niebla de ${niebla[0]} a ${niebla[niebla.length - 1] + 1} hs`);
     const hn = hs.find((h) => nub(an[h]));
-    if (hn !== undefined) F.push(["Nublado", hn === hs[0] ? ` desde la mañana (${nub(an[hn])}).` : ` desde ${hn} hs (${nub(an[hn])}).`]);
+    const hc = hs.find((h) => h >= 10 && an[h].techo.tipo === "cumulos");
+    if (hc !== undefined && (hn === undefined || hc < hn)) ntxt.push(`cúmulos desde ${hc} hs`);
+    if (hn !== undefined) {
+      const palabra = an[hn].cubierto ? "cubierto" : "nublado";
+      ntxt.push(hn === hs[0] ? `${palabra} desde la mañana (${nub(an[hn])})` : `${palabra} desde ${hn} hs (${nub(an[hn])})`);
+    }
+    if (ntxt.length) F.push(["Nubes", `: ${ntxt.join("; ")}.`, hn !== undefined || niebla.length ? 1 : 3]);
 
-    // Lluvia
-    // Horario en que los modelos dan lluvia (cada valor es lo que llovió en la hora anterior)
+    // Lluvia: horario según los modelos, acumulado y probabilidad
     const conLluvia = hs.filter((h) => esNum(an[h].H.sup.pp) && an[h].H.sup.pp >= U.lluviaHoraMin);
+    const probOM = (hh) => { const v = hh.map((h) => an[h].H.sup.prob).filter(esNum); return v.length ? Math.max(...v) : null; };
     if (conLluvia.length) {
       const acum = conLluvia.reduce((t, h) => t + an[h].H.sup.pp, 0);
-      if (acum >= U.lluviaHoraAviso) {
-        const ini = conLluvia[0] - 1, fin = conLluvia[conLluvia.length - 1];
-        F.push(["Lluvia acum.", ` ${ini}-${fin}hs: ${fmt1(acum)} mm.`]);
+      const ini = conLluvia[0] - 1, fin = conLluvia[conLluvia.length - 1];
+      let prob = probOM(conLluvia);
+      if (!esNum(prob) && SL) {
+        const claves = conLluvia.map((h) => SL.times.indexOf(`${fecha}T${pad(h)}`)).filter((k) => k >= 0);
+        const sumas = Object.values(SL.pp).map((arr) => {
+          const v = claves.map((k) => arr[k]).filter(esNum);
+          return v.length ? v.reduce((t, x) => t + x, 0) : null;
+        }).filter(esNum);
+        if (sumas.length) prob = (100 * sumas.filter((x) => x >= 0.2).length) / sumas.length;
+      }
+      if (acum >= U.lluviaHoraAviso || (esNum(prob) && prob >= U.probLluviaAviso)) {
+        const codes = conLluvia.map((h) => an[h].H.sup.code).filter(esNum);
+        const tipo = codes.length && codes.every((c) => c >= 51 && c <= 57) ? "llovizna, " : codes.some((c) => c >= 80 && c <= 82) ? "chaparrones, " : "";
+        F.push(["Lluvia acum.", ` ${ini}-${fin}hs: ${fmt1(acum)} mm${esNum(prob) || tipo ? ` (${tipo}${esNum(prob) ? fmtProb(prob) : ""})`.replace(", )", ")") : ""}.`, 0]);
+      }
+    } else {
+      const hp = hs.find((h) => h >= 12 && esNum(an[h].H.sup.prob) && an[h].H.sup.prob >= U.probLluviaAviso);
+      if (hp !== undefined) F.push(["Lluvia", `: chaparrones posibles desde ${hp} hs (${fmtProb(an[hp].H.sup.prob)}).`, 0]);
+    }
+
+    // Tormentas / sobredesarrollo
+    const rTor = hs.filter((h) => riesgoConvectivo(an[h]) >= 2);
+    if (rTor.length) {
+      const nivel = Math.max(...rTor.map((h) => riesgoConvectivo(an[h])));
+      const probs = rTor.map((h) => probTormenta(an[h])).filter(esNum);
+      const capeMax = Math.max(...rTor.map((h) => an[h].H.sup.cape).filter(esNum), 0);
+      const det = [];
+      if (probs.length) det.push(fmtProb(Math.max(...probs)));
+      F.push(["Tormentas", `: ${nivel >= 3 ? "probables" : "posibles"} desde ${rTor[0]} hs${det.length ? ", " + det.join(", ") : ""}${capeMax ? ` (CAPE ${nf0.format(capeMax)} J/kg)` : ""}.`, 0]);
+    } else {
+      const rSob = hs.filter((h) => riesgoConvectivo(an[h]) === 1);
+      if (rSob.length) {
+        const capeMax = Math.max(...rSob.map((h) => an[h].H.sup.cape).filter(esNum), 0);
+        F.push(["Sobredesarrollo", `: nubes de evolución desde ${rSob[0]} hs (CAPE ${nf0.format(capeMax)} J/kg).`, 0]);
       }
     }
 
-    // Sobredesarrollo
-    const hs2 = hs.find((h) => esNum(an[h].H.sup.cape) && an[h].H.sup.cape >= U.capeSobredesarrollo &&
-      (an[h].techo.tipo === "humedo" || an[h].techo.tipo === "cumulos"));
-    if (hs2 !== undefined) F.push(["Sobredesarrollo", `: riesgo desde las ${hs2} hs (CAPE ${an[hs2].H.sup.cape} J/kg).`]);
+    // Entrada de Sur: giro abrupto a S–SO, baja la temperatura y sube el viento o las rachas
+    for (const h of hs) {
+      const b = an[h], a = an[h - 3] || an[h - 2];
+      if (!a) continue;
+      const s = b.H.sup, s0 = a.H.sup;
+      if (esSur(s.wd) && !esSur(s0.wd) && esNum(s0.wd) && angDiff(s.wd, s0.wd) >= 45 &&
+          esNum(s.T) && esNum(s0.T) && s0.T - s.T >= U.surBajaTemp &&
+          ((esNum(s.ws) && esNum(s0.ws) && s.ws - s0.ws >= U.surSubeVel) || (esNum(s.gust) && s.gust >= U.surRacha))) {
+        F.push(["Entrada de Sur", `: ~${h} hs, viento ${dirLabel(s.wd)} ${Math.round(s.ws)} km/h${esNum(s.gust) ? `, rachas ${Math.round(s.gust)}` : ""}, baja la temperatura ${Math.round(s0.T - s.T)} °C.`, 0]);
+        break;
+      }
+    }
 
-    return { h15: P15, resto: F };
+    // Largo: si sobran frases, se omiten primero las de mayor prioridad de omisión
+    while (F.length > U.resumenMaxFrases) {
+      const maxP = Math.max(...F.map((f) => f[2]));
+      if (maxP <= 0) break;
+      const i = F.map((f) => f[2]).lastIndexOf(maxP);
+      F.splice(i, 1);
+    }
+    return F.map(([b, t]) => [b, t]);
+  }
+
+  // Lugar que no cumple: causas principales y qué hay aprovechable, en pocas palabras
+  function motivoNoVolable(an) {
+    const a = an[C.horaRef];
+    if (!a) return "";
+    const hs = Object.keys(an).map(Number).sort((x, y) => x - y);
+    const causas = [];
+    const b = a.base;
+    if (b && b.sDir === 0) {
+      const tarde = hs.filter((h) => h >= 12 && h <= 17);
+      const malas = tarde.filter((h) => an[h].base && an[h].base.sDir === 0).length;
+      const cuando = malas === tarde.length ? "toda la tarde" : malas >= 4 ? "casi toda la tarde" : `a las ${C.horaRef} hs`;
+      causas.push([100, `viento del ${dirLabel(b.wd)} en el despegue ${cuando}`]);
+    }
+    if (b && b.sVel < 1) causas.push([90 * (1 - b.sVel) + 1, `viento fuerte en el despegue (${Math.round(b.ws)} km/h)`]);
+    if (a.rachaFuerte) causas.push([95, `rachas de ${Math.round(a.H.sup.gust)} km/h en el suelo`]);
+    if (a.partes.lluvia < 1) causas.push([80 * (1 - a.partes.lluvia) + 1, `lluvia (${fmt1(a.mm)} mm)`]);
+    if (a.cubierto) causas.push([85, "cielo cubierto"]);
+    else if (a.partes.nubes < 0.9) {
+      const s = a.H.sup;
+      const capa = [["bajas", s.cl], ["medias", s.cm], ["altas", s.ch]].filter((c) => esNum(c[1])).sort((x, y) => y[1] - x[1])[0];
+      causas.push([30 * (1 - a.partes.nubes), capa ? `mucha nubosidad (${capa[0]} ${Math.round(capa[1])}%)` : "mucha nubosidad"]);
+    }
+    if (a.partes.viento < 0.9) causas.push([30 * (1 - a.partes.viento), "viento en altura no útil"]);
+    if (a.partes.sondeo < 1) causas.push([20, "capa poco inestable"]);
+    if (a.partes.techo < 1) causas.push([20 * (1 - a.partes.techo), `techo bajo (${fmtM(a.techo.z)})`]);
+    causas.sort((x, y) => y[0] - x[0]);
+    const top = causas.slice(0, 2).map((c) => c[1]);
+    let txt = `<b>No volable:</b> ${top.length ? cap(top.join(" y ")) : "suma de factores parciales"}.`;
+    // Aprovechable: el mejor tramo con % ≥ 30
+    let hMax = hs[0];
+    hs.forEach((h) => { if (an[h].pct > an[hMax].pct) hMax = h; });
+    if (an[hMax].pct >= 30) {
+      let i0 = hMax, i1 = hMax;
+      while (an[i0 - 1] && an[i0 - 1].pct >= 30) i0--;
+      while (an[i1 + 1] && an[i1 + 1].pct >= 30) i1++;
+      let tMax = 0;
+      for (let h = i0; h <= i1; h++) tMax = Math.max(tMax, termicaPlena(an[h]));
+      const debil = tMax < U.termicaBuena ? ", con térmica débil" : "";
+      txt += ` <b>Aprovechable:</b> ${enRango(i0, i1)} (${an[hMax].pct}%)${debil}.`;
+    } else {
+      txt += " Nada aprovechable.";
+    }
+    return txt;
   }
 
   function analizarTodo(A) {
@@ -946,7 +1207,7 @@
           const a = analizarHora(L, A, f, h);
           if (a) an[h] = a;
         }
-        R[L.id][f] = { an, resumen: resumenDia(an) };
+        R[L.id][f] = { an, resumen: resumenDia(an, A.lugares[L.id], f), motivo: motivoNoVolable(an) };
       });
     });
     return R;
@@ -985,7 +1246,7 @@
   // ===================================================================
   // PANTALLA
   // ===================================================================
-  const CLAVE = "pronoTermico:v4";
+  const CLAVE = "pronoTermico:v5";
   const S = { A: null, R: null, tab: "resumen", hora: {}, ampliado: {}, cargando: false, errores: {} };
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -1010,7 +1271,7 @@
   }
 
   function firma() {
-    return JSON.stringify([C.modelos, C.niveles, C.dias, C.horaIni, C.horaFin, C.modeloSondeo,
+    return JSON.stringify([C.modelos, C.niveles, C.nivelesAltos, C.dias, C.horaIni, C.horaFin, C.modeloSondeo,
       C.lugares.map((l) => [l.id, l.lat, l.lon, l.viento.map((v) => v.hPa), l.techoMinHPa])]);
   }
   function leerCache() {
@@ -1053,7 +1314,16 @@
     const prev = S.A ? htmlEstadoListo() : "";
     est.innerHTML = htmlEstado(0, Object.fromEntries(C.modelos.map((m) => [m, "espera"])));
     try {
-      const { ok, err } = await descargarTodo((h, e, msg) => { est.innerHTML = htmlEstado(h, e, msg); });
+      // Adelanto: con 5 de 7 modelos ya se muestran los resultados; al terminar se completan
+      const adelanto = (okParcial) => {
+        const Ap = procesar(okParcial);
+        Ap.api = { paga: Object.values(okParcial).filter((r) => r.api === "paga").length, total: Object.keys(okParcial).length };
+        Ap.proxima = S.A && S.A.proxima;
+        S.A = Ap;
+        S.R = analizarTodo(S.A);
+        render();
+      };
+      const { ok, err } = await descargarTodo((h, e, msg) => { est.innerHTML = htmlEstado(h, e, msg); }, adelanto);
       if (!Object.keys(ok).length) {
         const detalle = Object.entries(err).map(([m, e]) => `${NOMBRE_MODELO[m] || m}: ${esc(e)}`).join("<br>");
         est.innerHTML = `<div class="error-total"><b>No se pudieron obtener datos de Open-Meteo.</b><br>${detalle}
@@ -1158,9 +1428,8 @@
         <span class="sub">${etiquetaTecho(a15.techo)}: ${fmtTecho(a15.techo)} · Altura volable: ${fmtVolable(a15.zVol)} · confianza ${a15.conf.nivel} · ${a15.conf.n} modelos</span></div></header>`;
 
     if (plegado) {
-      const raz = a15.razones.length ? a15.razones : ["Suma de parámetros parciales por debajo del 50%"];
       return `<section class="card baja" id="card-${L.id}">${head}
-        <ul class="razones">${raz.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+        <p class="motivo">${D.motivo}</p>
         ${htmlTimeline(L, f, null)}
         <button class="btn-sec ancho" data-act="ampliar" data-k="${k}">Ver detalle</button></section>`;
     }
@@ -1180,11 +1449,8 @@
   }
 
   function htmlResumenDia(r) {
-    const fr = (lista) => lista.map(([b, t]) => `<b>${esc(b)}</b>${esc(t)}`).join(" ");
-    return `<div class="resumen">
-      <p class="res-15"><span class="etq etq-15">${C.horaRef} hs</span> ${fr(r.h15)}</p>
-      ${r.resto.length ? `<p class="res-resto"><span class="etq etq-resto">Resto del día</span> ${fr(r.resto)}</p>` : ""}
-    </div>`;
+    const fr = r.map(([b, t]) => `<b>${esc(b)}</b>${esc(t)}`).join(" ");
+    return `<div class="resumen"><p><span class="etq etq-resto">Resumen del día</span> ${fr}</p></div>`;
   }
 
   function htmlDetalle(L, a, resumen) {
@@ -1201,8 +1467,6 @@
     a.evals.forEach((e) => { if (e.p) evalPorP[e.p] = e; });
     const sobre = a.H.niv.filter((n) => esNum(n.z) && (n.z > a.elev + 50 || (evalPorP[n.p] && evalPorP[n.p].evaluado)))
       .sort((x, y) => x.z - y.z);
-    const bajoTerreno = a.base && a.base.p && a.base.z <= a.elev + 10
-      ? `<p class="nota-terreno">Terreno ${fmtM(a.elev)} > despegue ${fmtM(a.base.z)}</p>` : "";
     const i0 = sobre.findIndex((n) => n.z > a.techo.z + 1);
     const vis = (i0 < 0 ? sobre : sobre.slice(0, i0 + 1)).reverse();
     let filas = "", sepPuesto = false;
@@ -1230,24 +1494,22 @@
       <td>${esNum(s.ws) ? Math.round(s.ws) : "—"} <small>km/h</small>${esNum(s.gust) ? ` <small class="racha">r ${Math.round(s.gust)}</small>` : ""}</td>
       <td>${esNum(s.T) ? Math.round(s.T) + "°" : "—"}</td><td><span class="dir">${flecha(s.wd)}${dirLabel(s.wd)}</span></td><td class="nub"></td><td></td></tr>`;
 
-    const sd = a.sondeo;
-    const txtSondeo = esNum(sd.descenso)
-      ? `Descenso prom. temp. capa útil: <span class="nw">${fmt1(-sd.descenso / 10)} °C/100 m</span>`
-      : sd.motivo || "sin datos";
 
     return `<div class="det">${nota}<div class="partes">${chips}</div>
       <table class="perfil"><thead><tr><th>Altura</th><th>Viento</th><th>Temp</th><th>Dir</th><th class="nub">Nubes</th><th class="term">Térmica <small>m/s</small></th></tr></thead><tbody>${filas}</tbody></table>
-      ${bajoTerreno}${htmlResumenDia(resumen)}
-      <div class="sondeo"><div class="sondeo-t">Sondeo ${a.hora} hs <span class="emo">${U.emojis[nivelSondeo(sd)]}</span> ${txtSondeo}</div>
-      ${svgSondeo(a)}
-      <div class="leyenda"><span class="lt">— temperatura</span><span class="ltd">— rocío</span><span class="lpa">··· aire del suelo subiendo</span></div></div></div>`;
+      ${htmlResumenDia(resumen)}
+      <div class="sondeo">${svgSondeo(a)}
+      <div class="leyenda"><span class="lt">— temperatura</span><span class="ltd">— rocío</span><span class="lpa">··· aire del suelo subiendo</span><span>derecha: hasta 12 km</span></div></div></div>`;
   }
 
-  // Sondeo inclinado (estilo skew-T simple, sin logaritmos)
+  let contadorSvg = 0;
+  // Sondeo inclinado (estilo skew-T simple, sin logaritmos): 2/3 izquierdos con detalle hasta 5.500 m
   function svgSondeo(a) {
     const pts = a.ptsMed;
     if (pts.length < 2) return "";
-    const W = 340, Hh = 190, ml = 36, mr = 6, mt = 6, mb = 16;
+    const W = 340, Hh = 190, ml = 36, mt = 6, mb = 16;
+    const mr = 114; // el tercio derecho es para el sondeo completo
+    const id = `cl${++contadorSvg}`;
     const z0 = Math.floor(a.elev / 500) * 500, z1 = 5500;
     const SK = 8; // °C de inclinación por km
     const xv = (T, z) => T + (SK * (z - z0)) / 1000;
@@ -1277,9 +1539,34 @@
     const parcela = `<line class="pa" x1="${X(T0, zs)}" y1="${Y(zs)}" x2="${X(T0 - 9.8 * (zPa - zs) / 1000, zPa)}" y2="${Y(zPa)}"/>`;
     const suelo = `<rect x="${ml}" y="${Y(a.elev)}" width="${W - ml - mr}" height="${Math.max(0, Y(z0) - Y(a.elev))}" class="tierra"/>`;
     return `<svg class="svg-sondeo" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Sondeo">
-      <defs><clipPath id="cl"><rect x="${ml}" y="${mt}" width="${W - ml - mr}" height="${Hh - mt - mb}"/></clipPath></defs>
-      <g clip-path="url(#cl)">${g}${suelo}${parcela}${linea("Td", "ltd")}${linea("T", "lt")}</g>
-      ${txt}<text x="${ml + 3}" y="${mt + 9}" class="ax">m</text><text x="${W - mr - 3}" y="${mt + 9}" class="ax" text-anchor="end">mediana de ${a.H.nm} modelos</text></svg>`;
+      <defs><clipPath id="${id}"><rect x="${ml}" y="${mt}" width="${W - ml - mr}" height="${Hh - mt - mb}"/></clipPath></defs>
+      <g clip-path="url(#${id})">${g}${suelo}${parcela}${linea("Td", "ltd")}${linea("T", "lt")}</g>
+      ${txt}<text x="${ml + 3}" y="${mt + 9}" class="ax">m</text><text x="${W - mr - 3}" y="${mt + 9}" class="ax" text-anchor="end">mediana de ${a.H.nm} modelos</text>
+      ${svgSondeoCompleto(a, W - mr + 18, W - 4, Hh, mt, mb)}</svg>`;
+  }
+
+  // Tercio derecho: sondeo completo simplificado hasta 12 km (sin inclinar)
+  function svgSondeoCompleto(a, x0, x1, Hh, mt, mb) {
+    const pts = a.ptsMed.concat((a.H.altos || []).map((v) => ({ z: v[0], T: v[1], Td: v[2] })))
+      .filter((p) => esNum(p.z) && esNum(p.T)).sort((p, q) => p.z - q.z);
+    if (pts.length < 2) return "";
+    const Z1 = 12000, Tmin = -70, Tmax = 35;
+    const X = (T) => x0 + ((Math.max(Tmin, Math.min(Tmax, T)) - Tmin) / (Tmax - Tmin)) * (x1 - x0);
+    const Y = (z) => mt + (1 - Math.min(z, Z1) / Z1) * (Hh - mt - mb);
+    const zDet0 = Math.floor(a.elev / 500) * 500;
+    let g = `<rect x="${x0}" y="${Y(5500).toFixed(1)}" width="${x1 - x0}" height="${(Y(zDet0) - Y(5500)).toFixed(1)}" class="zona"/>`;
+    let txt = "";
+    [4000, 8000, 12000].forEach((z) => {
+      g += `<line x1="${x0}" x2="${x1}" y1="${Y(z).toFixed(1)}" y2="${Y(z).toFixed(1)}" class="gr"/>`;
+      txt += `<text x="${x0 + 2}" y="${(Y(z) + (z === 12000 ? 9 : -2)).toFixed(1)}" class="ax">${z / 1000} km</text>`;
+    });
+    [-60, -30, 0, 30].forEach((T) => {
+      g += `<line x1="${X(T).toFixed(1)}" x2="${X(T).toFixed(1)}" y1="${mt}" y2="${Hh - mb}" class="iso"/>`;
+      txt += `<text x="${X(T).toFixed(1)}" y="${Hh - 4}" class="ax" text-anchor="middle">${T}°</text>`;
+    });
+    const linea = (k, cls) => `<polyline class="${cls}" points="${pts.filter((p) => esNum(p[k]) && p.z <= Z1 + 500)
+      .map((p) => `${X(p[k]).toFixed(1)},${Y(p.z).toFixed(1)}`).join(" ")}"/>`;
+    return `<line x1="${x0 - 9}" x2="${x0 - 9}" y1="${mt}" y2="${Hh - mb}" class="div"/>${g}${linea("Td", "ltd")}${linea("T", "lt")}${txt}`;
   }
 
   // ---------- Eventos ----------
