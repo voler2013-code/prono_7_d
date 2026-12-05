@@ -109,14 +109,18 @@
 
   const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  async function pedir(url, ms) {
+  // ms: espera hasta que el servidor empieza a responder; msBajada: tiempo extra para
+  // terminar de bajar la respuesta (las de algunos modelos son grandes)
+  async function pedir(url, ms, msBajada) {
     const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), ms || 20000);
+    let t = setTimeout(() => ctl.abort(), ms || 20000);
     try {
       const r = await fetch(url, { signal: ctl.signal });
-      let j = null;
-      try { j = await r.json(); } catch (e) { /* respuesta sin JSON */ }
-      return { status: r.status, json: j };
+      clearTimeout(t);
+      t = setTimeout(() => ctl.abort(), msBajada || 30000);
+      let j = null, error = null;
+      try { j = await r.json(); } catch (e) { error = e.name === "AbortError" ? "descarga incompleta" : "respuesta inválida"; }
+      return { status: r.status, json: j, error };
     } catch (e) {
       return { status: 0, error: e.name === "AbortError" ? "tiempo agotado" : "sin conexión" };
     } finally {
@@ -170,7 +174,7 @@
       const resta = limite - Date.now();
       if (resta < 3000) throw new Error("no respondió a tiempo");
       const espera = Math.min((paga ? U.esperaPagaSeg : U.esperaGratisSeg) * 1000, resta);
-      const res = await pedir(conServidor(urlModelo(modelo, reducido), srv), espera);
+      const res = await pedir(conServidor(urlModelo(modelo, reducido), srv), espera, U.esperaBajadaSeg * 1000);
       if (res.status === 200 && res.json) {
         let extra = null;
         try { extra = await descargarExtra(modelo, srv); } catch (e) { extra = null; }
@@ -183,7 +187,8 @@
         for (let s = 65; s > 0; s--) { aviso(`Límite de la API: reintento en ${s} s`); await esperar(1000); }
         continue;
       }
-      if (res.status === 0 && !paga && intento < 1) { await esperar(1000); continue; }
+      const sinDatos = res.status === 0 || (res.status === 200 && !res.json);
+      if (sinDatos && !paga && intento < 1) { await esperar(1000); continue; }
       throw errorCon(res);
     }
     throw new Error("no respondió");
@@ -987,7 +992,7 @@
     const post = hs.filter((h) => h > C.horaRef).find((h) => despegue(an[h]) && despegue(an[h]).sDir === 0);
     if (post) {
       const b = despegue(an[post]);
-      F.push(["Cambio viento despegue", `: desde las ${post} hs pasa a ${dirLabel(b.wd)} ${Math.round(b.ws)} km/h (${fmtM(b.z)}), fuera de las direcciones útiles.`, 0]);
+      F.push(["Cambio viento despegue", `: desde las ${post} hs pasa a ${dirLabel(b.wd)} ${Math.round(b.ws)} km/h (${fmtM(Math.max(b.z, an[post].elev))}), fuera de las direcciones útiles.`, 0]);
     } else {
       const fuerte = hs.filter((h) => h > C.horaRef).find((h) => despegue(an[h]) && despegue(an[h]).sVel === 0);
       if (fuerte) F.push(["Cambio viento despegue", `: sube a ${Math.round(despegue(an[fuerte]).ws)} km/h desde las ${fuerte} hs.`, 0]);
@@ -1004,7 +1009,7 @@
         const dv = Math.abs(eb.ws - ea.ws);
         const dd = esNum(ea.wd) && esNum(eb.wd) && ea.ws >= 8 && eb.ws >= 8 ? angDiff(ea.wd, eb.wd) : 0;
         if (dv >= U.cambioVel || dd >= U.cambioDir) {
-          vtxt.push(`cambio brusco a ${fmtM(ea.z)} entre las ${h} y las ${h + 2} hs (de ${dirLabel(ea.wd)} ${Math.round(ea.ws)} a ${dirLabel(eb.wd)} ${Math.round(eb.ws)} km/h)`);
+          vtxt.push(`cambio brusco a ${fmtM(Math.max(ea.z, a.elev))} entre las ${h} y las ${h + 2} hs (de ${dirLabel(ea.wd)} ${Math.round(ea.ws)} a ${dirLabel(eb.wd)} ${Math.round(eb.ws)} km/h)`);
           break;
         }
       }
@@ -1120,12 +1125,14 @@
       const capeMax = Math.max(...rTor.map((h) => an[h].H.sup.cape).filter(esNum), 0);
       const det = [];
       if (probs.length) det.push(fmtProb(Math.max(...probs)));
-      F.push(["Tormentas", `: ${nivel >= 3 ? "probables" : "posibles"} desde ${rTor[0]} hs${det.length ? ", " + det.join(", ") : ""}${capeMax ? ` (CAPE ${nf0.format(capeMax)} J/kg)` : ""}.`, 0]);
+      const pMax = probs.length ? Math.max(...probs) : null;
+      const palabra = esNum(pMax) ? (pMax >= 60 ? "probables" : pMax >= 30 ? "posibles" : "aisladas") : nivel >= 3 ? "probables" : "posibles";
+      F.push(["Tormentas", `: ${palabra} desde ${rTor[0]} hs${det.length ? ", " + det.join(", ") : ""}${capeMax ? ` (CAPE ${Math.round(capeMax)})` : ""}.`, 0]);
     } else {
       const rSob = hs.filter((h) => riesgoConvectivo(an[h]) === 1);
       if (rSob.length) {
         const capeMax = Math.max(...rSob.map((h) => an[h].H.sup.cape).filter(esNum), 0);
-        F.push(["Sobredesarrollo", `: nubes de evolución desde ${rSob[0]} hs (CAPE ${nf0.format(capeMax)} J/kg).`, 0]);
+        F.push(["Sobredesarrollo", `: nubes de evolución desde ${rSob[0]} hs (CAPE ${Math.round(capeMax)}).`, 0]);
       }
     }
 
@@ -1465,38 +1472,46 @@
     // Tabla: niveles sobre el terreno hasta el techo + uno por encima
     const evalPorP = {};
     a.evals.forEach((e) => { if (e.p) evalPorP[e.p] = e; });
-    const sobre = a.H.niv.filter((n) => esNum(n.z) && (n.z > a.elev + 50 || (evalPorP[n.p] && evalPorP[n.p].evaluado)))
+    // Solo niveles por encima del suelo (los configurados que quedan debajo se evalúan igual)
+    const sobre = a.H.niv.filter((n) => esNum(n.z) && (n.z > a.elev + 50 || (evalPorP[n.p] && evalPorP[n.p].evaluado && n.z > a.elev)))
       .sort((x, y) => x.z - y.z);
+    const visible = (n) => n.z > a.elev && Math.round(n.z / 100) !== Math.round(a.elev / 100);
     const i0 = sobre.findIndex((n) => n.z > a.techo.z + 1);
     const vis = (i0 < 0 ? sobre : sobre.slice(0, i0 + 1)).reverse();
     let filas = "", sepPuesto = false;
     vis.forEach((n) => {
       if (!sepPuesto && n.z <= a.techo.z + 1) {
-        filas += `<tr class="sep"><td colspan="6">${etiquetaTecho(a.techo)}: ${fmtTecho(a.techo)} · Altura volable: ${fmtVolable(a.zVol)}</td></tr>`;
+        filas += `<tr class="sep"><td colspan="7">${etiquetaTecho(a.techo)}: ${fmtTecho(a.techo)} · Altura volable: ${fmtVolable(a.zVol)}</td></tr>`;
         sepPuesto = true;
       }
       // Solo pantalla: si redondeada coincide con la del suelo, no se muestra la fila
       // (los cálculos no cambian)
-      if (Math.round(n.z / 100) === Math.round(a.elev / 100)) return;
+      if (!visible(n)) return;
       const e = evalPorP[n.p];
       const punto = e && e.evaluado
         ? `<i class="pt" style="--h:${hue(100 * e.s)}" title="${Math.round(100 * e.s)}% · útiles: ${esc(e.dirs)} · máx ${e.max} km/h"></i>` : "";
       filas += `<tr class="${n.z > a.techo.z + 1 ? "arriba" : ""}"><td>${punto}${fmtM(n.z)}</td>
-        <td>${esNum(n.ws) ? Math.round(n.ws) : "—"} <small>km/h</small></td>
+        <td>${esNum(n.ws) ? Math.round(n.ws) : "—"}</td>
         <td>${esNum(n.T) ? Math.round(n.T) + "°" : "—"}</td>
+        <td>${esNum(n.RH) ? Math.round(n.RH) + "%" : "—"}</td>
         <td><span class="dir">${flecha(n.wd)}${dirLabel(n.wd)}</span></td>
         <td class="nub"${esNum(n.cc) ? ` style="--a:${(Math.max(0, Math.min(100, n.cc)) / 100).toFixed(2)}"` : ""}>${esNum(n.cc) ? Math.round(n.cc) + "%" : ""}</td>
         <td class="term">${esNum(a.termicas[n.p]) ? fmt1(Math.round(valorTermica(a.termicas[n.p]) * 10) / 10 || 0) : ""}</td></tr>`;
     });
-    if (!sepPuesto) filas += `<tr class="sep"><td colspan="6">${etiquetaTecho(a.techo)}: ${fmtTecho(a.techo)} · Altura volable: ${fmtVolable(a.zVol)}</td></tr>`;
+    if (!sepPuesto) filas += `<tr class="sep"><td colspan="7">${etiquetaTecho(a.techo)}: ${fmtTecho(a.techo)} · Altura volable: ${fmtVolable(a.zVol)}</td></tr>`;
     const s = a.H.sup;
-    filas += `<tr class="suelo"><td>${fmtM(a.elev)} <span class="tag">suelo</span></td>
-      <td>${esNum(s.ws) ? Math.round(s.ws) : "—"} <small>km/h</small>${esNum(s.gust) ? ` <small class="racha">r ${Math.round(s.gust)}</small>` : ""}</td>
-      <td>${esNum(s.T) ? Math.round(s.T) + "°" : "—"}</td><td><span class="dir">${flecha(s.wd)}${dirLabel(s.wd)}</span></td><td class="nub"></td><td></td></tr>`;
+    // Si el nivel del despegue no se muestra (queda en el suelo o debajo), su punto va en la fila del suelo
+    const bs = a.base && a.base.p ? a.H.niv.find((n) => n.p === a.base.p) : null;
+    const puntoSuelo = a.base && (!bs || !visible(bs))
+      ? `<i class="pt" style="--h:${hue(100 * a.base.s)}" title="${Math.round(100 * a.base.s)}% · útiles: ${esc(a.base.dirs)} · máx ${a.base.max} km/h"></i>` : "";
+    filas += `<tr class="suelo"><td>${puntoSuelo}${fmtM(a.elev)} <span class="tag">suelo</span></td>
+      <td>${esNum(s.ws) ? Math.round(s.ws) : "—"}${esNum(s.gust) ? ` <small class="racha">r ${Math.round(s.gust)}</small>` : ""}</td>
+      <td>${esNum(s.T) ? Math.round(s.T) + "°" : "—"}</td><td>${esNum(s.RH) ? Math.round(s.RH) + "%" : "—"}</td>
+      <td><span class="dir">${flecha(s.wd)}${dirLabel(s.wd)}</span></td><td class="nub"></td><td></td></tr>`;
 
 
     return `<div class="det">${nota}<div class="partes">${chips}</div>
-      <table class="perfil"><thead><tr><th>Altura</th><th>Viento</th><th>Temp</th><th>Dir</th><th class="nub">Nubes</th><th class="term">Térmica <small>m/s</small></th></tr></thead><tbody>${filas}</tbody></table>
+      <table class="perfil"><thead><tr><th>Altura</th><th>Viento<small>km/h</small></th><th>Temp</th><th>Hum</th><th>Dir</th><th class="nub">Nubes</th><th class="term">Term.<small>m/s</small></th></tr></thead><tbody>${filas}</tbody></table>
       ${htmlResumenDia(resumen)}
       <div class="sondeo">${svgSondeo(a)}
       <div class="leyenda"><span class="lt">— temperatura</span><span class="ltd">— rocío</span><span class="lpa">··· aire del suelo subiendo</span><span>derecha: hasta 12 km</span></div></div></div>`;

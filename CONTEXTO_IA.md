@@ -1,6 +1,6 @@
 # Prono 7 días Córdoba — contexto para continuar el trabajo
 
-Documento de traspaso para otra IA (o persona) que siga desarrollando esta web app. Describe qué hace, cómo calcula cada cosa, qué decisiones tomó el usuario y por qué, y qué falta comprobar. Versión de la app al escribir esto: **1.22**.
+Documento de traspaso para otra IA (o persona) que siga desarrollando esta web app. Describe qué hace, cómo calcula cada cosa, qué decisiones tomó el usuario y por qué, y qué falta comprobar. Versión de la app al escribir esto: **1.23**.
 
 ---
 
@@ -56,7 +56,7 @@ El **nivel más bajo** de cada lugar es el **despegue**. Rosa de 16 puntos en ca
 - Variables por nivel (1000 a 500 hPa, cada 25 hPa): temperatura, humedad relativa, velocidad y dirección del viento, altura geopotencial y nubosidad por nivel. Niveles altos (450 a 200 hPa, `nivelesAltos`): solo T, HR y altura, para el gráfico completo del sondeo. En superficie: T y HR a 2 m, viento y rachas a 10 m, precipitación, nubes bajas/medias/altas, CAPE.
 - Si un modelo responde 400 (variable no disponible), se reintenta con un set **reducido** (niveles estándar, sin CAPE ni nubes por nivel).
 - **Consulta extra** chica por modelo: `sensible_heat_flux`, `shortwave_radiation` (térmica), `boundary_layer_height` (techo), `convective_inhibition` (CIN: "tapa" de las térmicas), `lifted_index` (tormentas), `weather_code` (niebla, llovizna, tormenta), `precipitation_probability` y `cloud_cover` (cielo cubierto). Si falla, se prueba con radiación + nubosidad + código; si falla también, se ignora.
-- **Esperas**: API paga 15 s (si no responde, pasa a la gratuita), gratuita 20 s con un reintento si hay tiempo, tope 40 s por modelo, consulta extra 10 s. Con 5 de 7 modelos se muestra un **adelanto** y se completa al terminar.
+- **Esperas**: API paga 15 s hasta que el servidor empieza a responder (si no, pasa a la gratuita), gratuita 20 s con un reintento si hay tiempo; una vez que responde, hasta 30 s más para terminar de bajar (las respuestas de GEM son grandes; antes eso daba "error 200"); tope 60 s por modelo; consulta extra 10 s. Con 5 de 7 modelos se muestra un **adelanto** y se completa al terminar.
 - **API paga primero**: `customer-api.open-meteo.com` + `&apikey=`. Si falla (error, 429, sin respuesta), ese modelo se pide a `api.open-meteo.com`. Si la clave es rechazada (401/403), se deja de intentar la paga en esa sesión. La clave **no está en el repo**: el usuario la carga desde el pie de la app y queda en `localStorage` (`pronoTermico:apikey`). Razón: GitHub Pages gratis exige repo público y la clave quedaría expuesta. `config.apiKey` existe pero está vacío a propósito. El pie muestra "API paga", "API gratis" o "API paga n/7".
 - **Próxima actualización recomendada**: se leen los metadatos `https://api.open-meteo.com/data/{dominio}/static/meta.json` (no cuentan para el límite). Por modelo: `last_run_availability_time + update_interval_seconds + 10 min`. Se muestra el horario en que ya se actualizaron 5 de 7 modelos: "Datos de 14:09hs · Próx. actual. recom.: 17:40hs". Si los metadatos no llegan, se muestra solo "Datos de …".
 - **Caché**: los datos procesados se guardan en `localStorage` (`pronoTermico:v5`) 2 horas. Si cambian coordenadas, niveles o modelos (firma), se descarga de nuevo. Los puntajes se recalculan siempre al abrir, así que cambiar umbrales o pesos no obliga a descargar.
@@ -74,7 +74,7 @@ El **nivel más bajo** de cada lugar es el **despegue**. Rosa de 16 puntos en ca
 - Suelo = elevación de Open-Meteo para las coordenadas (DEM).
 - Cada nivel se muestra con su **altura geopotencial mediana del día**, redondeada a 100 m.
 - Los niveles configurados se evalúan **siempre**, aunque el terreno de las coordenadas quede más alto (la presión manda). En ese caso la tarjeta muestra "Terreno X m > despegue Y m".
-- En la tabla se oculta una fila si, redondeada, coincide con la altura del suelo (solo visual).
+- En la tabla se ocultan las filas que, redondeadas, coinciden con el suelo o quedan por debajo (solo visual; se siguen evaluando). Si la fila oculta es el nivel del despegue, su punto de color pasa a la fila del suelo. En los avisos, la altura del despegue nunca se muestra por debajo del suelo.
 
 ### 6.3 Techo, base de nube y altura volable (`metodoTecho: "experto"`)
 Con el **perfil mediano**:
@@ -128,7 +128,7 @@ Pulgares en pantalla: Despegue, Viento, Sondeo, Techo, Nubes, Lluvia (👍 ≥ 0
   - cuadro con el %, nombre y en la misma línea "Base nube/Techo: X · Altura volable: Y · confianza · n modelos";
   - barra horaria 9–18 con el % de cada hora (tocar una hora cambia la tabla y el sondeo a esa hora);
   - pulgares por parámetro;
-  - tabla: Altura · Viento (km/h) · Temp · Dir (letras + flecha hacia donde sopla) · **Nubes** (% por nivel, fondo gris según cobertura) · **Térmica** (m/s, solo hasta el techo). Muestra hasta el techo más un nivel arriba; línea verde "Base nube: X · Altura volable: Y"; fila del suelo con racha ("10 km/h r 22"); punto de color en los niveles evaluados;
+  - tabla de 7 columnas: Altura · Viento (km/h, unidad en el título) · Temp · **Hum** (humedad relativa) · Dir (letras + flecha hacia donde sopla) · **Nubes** (% por nivel, fondo gris según cobertura) · **Term.** (m/s, solo hasta el techo). Muestra hasta el techo más un nivel arriba; línea verde "Base nube: X · Altura volable: Y"; fila del suelo con racha ("10 km/h r 22"); punto de color en los niveles evaluados;
   - **Resumen del día** (un solo bloque; palabra principal en negrita; solo frases que aporten; máximo 7, se omiten primero nubes menores y cambios de viento chicos). Orden:
     1. **Ventana volable** (horas ≥ 50%) + "planificá el vuelo entre X y Y hs" (tramo con térmica ≥ 1,5 m/s, sin riesgo de tormenta ni lluvia), o "Sin ventana volable";
     2. **Viento despegue** (no útil hasta X hs) / **Cambio viento despegue** (pasa a … fuera de las útiles, o sube a X km/h);
@@ -137,7 +137,7 @@ Pulgares en pantalla: Despegue, Viento, Sondeo, Techo, Nubes, Lluvia (👍 ≥ 0
     5. **Techo**: evolución de la altura volable ("sube de X (h) a Y (h)", "baja a … a las …");
     6. **Nubes**: niebla (código 45/48), cúmulos desde X hs, "nublado/cubierto desde X hs (nubes medias 72% ~5.600 m)";
     7. **Lluvia acum.** 13-17hs: 5,1 mm (llovizna/chaparrones, prob. X%). Probabilidad de Open-Meteo o, si no hay, % de modelos con ≥ 0,2 mm;
-    8. **Tormentas**: posibles (CAPE ≥ 1000 y lifted index ≤ −2) o probables (LI ≤ −4, CAPE ≥ 2000 o código de tormenta), con horario, probabilidad (% de modelos) y CAPE; con CIN fuerte baja el riesgo. Si solo hay CAPE alto: **Sobredesarrollo**: nubes de evolución;
+    8. **Tormentas**: riesgo con CAPE ≥ 1000 y lifted index ≤ −2 (o código de tormenta); la palabra sale de la probabilidad (% de modelos): < 30% "aisladas", 30–59% "posibles", ≥ 60% "probables". Se escribe "CAPE 1540" (sin unidades ni separador). Con CIN fuerte baja el riesgo. Si solo hay CAPE alto: **Sobredesarrollo**: nubes de evolución;
     9. **Entrada de Sur**: en 2–3 h el viento a 10 m pasa a S/SSO/SO, la T baja ≥ 3 °C y el viento sube ≥ 10 km/h o las rachas llegan a ≥ 30 km/h.
   - Ya no se muestran el párrafo "15 hs" (está en la tabla), el aviso "Terreno … > despegue …" ni el texto sobre el gráfico del sondeo.
   - Lugares con menos de 50%: plegados, con un párrafo breve: "**No volable:** las 2 causas que más restan. **Aprovechable:** mejor tramo con % ≥ 30 (o "Nada aprovechable")", y botón "Ver detalle".

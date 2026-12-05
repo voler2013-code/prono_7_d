@@ -193,7 +193,8 @@ window.CONFIG = {
     // Esperas de descarga (segundos)
     esperaPagaSeg: 15,         // API paga: si no responde, pasa a la gratuita
     esperaGratisSeg: 20,       // API gratuita (un reintento si hay tiempo)
-    esperaMaxModeloSeg: 40,    // tope total por modelo
+    esperaBajadaSeg: 30,       // una vez que el servidor responde, tiempo para terminar de bajar los datos
+    esperaMaxModeloSeg: 60,    // tope total por modelo
     esperaExtraSeg: 10,        // consulta extra (calor, capa límite, etc.)
     modelosParaMostrar: 5,     // con estos modelos se muestra un adelanto mientras llegan los demás
 

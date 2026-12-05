@@ -241,3 +241,9 @@ main { padding: 8px; }
 .svg-sondeo .zona { fill: rgba(15, 92, 110, .10); }
 .svg-sondeo .div { stroke: var(--ln); stroke-width: 1; }
 .motivo { margin: 6px 0 0; font-size: 13px; line-height: 1.35; }
+/* Tabla de 7 columnas: unidades debajo del título y celdas más angostas */
+.perfil th small, .perfil th.term small { display: block; font-weight: 400; font-size: 10px; color: var(--tx2); }
+.perfil th, .perfil td { padding-left: 2px; padding-right: 2px; }
+.perfil td .racha { font-size: 11px; }
+.flecha { width: 13px; height: 13px; }
+.dir { gap: 3px; }
