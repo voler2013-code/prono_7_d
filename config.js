@@ -153,6 +153,7 @@ window.CONFIG = {
     // Sondeo (equivale a tus pendientes -1400..0 y 0..1900)
     sondeoPendTMax: -5.71,     // °C/km: la T debe bajar más que esto
     sondeoPendTdMin: -4.47,    // °C/km: el Td debe bajar menos que esto
+    sondeoDesdeSuelo: 200,     // m sobre el terreno donde arranca la recta del sondeo (T y Td)
 
     // Pulgares de cada parámetro: arriba desde emojiBien, medio desde emojiMedio
     emojis: { bien: "👍", medio: "🤏", mal: "👎" },

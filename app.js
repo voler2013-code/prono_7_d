@@ -636,20 +636,21 @@
     return out;
   }
 
-  // Descenso de temperatura del suelo al techo: mediana de las pendientes de cada modelo (°C/km)
+  // Descenso de temperatura de 200 m sobre el suelo al techo: mediana de las pendientes de cada modelo (°C/km)
   function descensoMediana(H, elev, zTecho) {
     if (!H.tm) return null;
+    const desde = elev + (esNum(U.sondeoDesdeSuelo) ? U.sondeoDesdeSuelo : 200);
     const pend = Object.values(H.tm).map((t) => {
-      const pts = t.n.filter((a) => a && a[0] > elev + 10 && a[0] <= zTecho + 1).map((a) => ({ z: a[0], T: a[1] }));
-      if (esNum(t.s)) pts.unshift({ z: elev, T: t.s });
+      const pts = t.n.filter((a) => a && a[0] >= desde - 1 && a[0] <= zTecho + 1).map((a) => ({ z: a[0], T: a[1] }));
       return pts.length >= 2 ? pendiente(pts.map((p) => p.z / 1000), pts.map((p) => p.T)) : null;
     });
     return mediana(pend);
   }
 
-  // Sondeo: pendientes (regresión) de T y Td desde el suelo hasta el techo
-  function calcularSondeo(pts, zTecho) {
-    const tramo = pts.filter((p) => p.z <= zTecho + 1);
+  // Sondeo: pendientes (regresión) de T y Td desde 200 m sobre el suelo hasta el techo
+  function calcularSondeo(pts, zTecho, elev) {
+    const desde = elev + (esNum(U.sondeoDesdeSuelo) ? U.sondeoDesdeSuelo : 200);
+    const tramo = pts.filter((p) => p.z >= desde - 1 && p.z <= zTecho + 1);
     if (tramo.length < 2) return { ok: false, pendT: null, pendTd: null, motivo: "techo demasiado bajo" };
     const xs = tramo.map((p) => p.z / 1000);
     const pendT = pendiente(xs, tramo.map((p) => p.T));
@@ -778,7 +779,7 @@
     // Techo y sondeo
     const { pts, fuente } = puntosSondeo(H, elev);
     const techo = techoSuavizado(SL, fecha, hora);
-    const sondeo = calcularSondeo(pts, techo.z);
+    const sondeo = calcularSondeo(pts, techo.z, elev);
     sondeo.descenso = descensoMediana(H, elev, techo.z);
     const nMin = nivelP(H, L.techoMinHPa);
     const zMin = nMin && esNum(nMin.z) ? nMin.z : zISA(L.techoMinHPa);
@@ -1025,10 +1026,11 @@
     if (ciz) vtxt.push(`cizalladura entre ${fmtM(ciz.a.z)} y ${fmtM(ciz.b.z)} (de ${dirLabel(ciz.a.wd)} ${Math.round(ciz.a.ws)} a ${dirLabel(ciz.b.wd)} ${Math.round(ciz.b.ws)} km/h)`);
     if (vtxt.length) F.push(["Viento", `: ${vtxt.join("; ")}.`, ciz ? 1 : 2]);
 
-    // Sondeo: arranque, fuerza y turbulencia de las térmicas
+    // Sondeo: descenso de temperatura a las 15 hs (mediana de modelos), luego arranque, fuerza y turbulencia
+    const desc = ref && ref.sondeo && esNum(ref.sondeo.descenso) ? `(${fmt1(ref.sondeo.descenso / 10).replace("−", "-")}°C/100m) ` : "";
     const arranque = hs.find((h) => termicaPlena(an[h]) >= U.alturaVolableUmbral && an[h].techo.z - an[h].elev >= 300);
     if (arranque === undefined) {
-      F.push(["Sondeo", ": térmicas muy débiles o nulas.", 1]);
+      F.push(["Sondeo", `: ${desc}térmicas muy débiles o nulas.`, 1]);
     } else {
       const partes = [];
       let finTapa = null;
@@ -1050,7 +1052,7 @@
         partes.push(t);
       }
       if (ref.sondeo && ref.sondeo.okT === false) partes.push("capa poco inestable");
-      F.push(["Sondeo", `: ${partes.join("; ")}.`, 1]);
+      F.push(["Sondeo", `: ${desc}${partes.join("; ")}.`, 1]);
     }
 
     // Techo (altura volable) y su evolución

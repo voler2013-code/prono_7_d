@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0f5c6e">
   <title>Prono 7 días</title>
-  <link rel="stylesheet" href="styles.css?v=1.25">
+  <link rel="stylesheet" href="styles.css?v=1.27">
 </head>
 <body>
   <header class="top">
@@ -44,9 +44,11 @@
           más frío que el entorno (combinado con la capa límite de los modelos) y la base de los cúmulos (125 m por
           cada grado de diferencia entre temperatura y rocío en el suelo). El techo es la más baja. Se suaviza con
           la hora anterior y la siguiente.</p>
-        <p><b>Sondeo:</b> el pulgar se decide con GFS, del suelo al techo (👍 aprobado, 🤏 cumple una de sus dos
+        <p><b>Sondeo:</b> el pulgar se decide con GFS, desde 200 m sobre el suelo hasta el techo (👍 aprobado, 🤏 cumple una de sus dos
           condiciones, 👎 ninguna). El gráfico usa la mediana de los modelos: a la izquierda, con detalle hasta 5.500 m;
-          a la derecha, el perfil completo hasta 10 km (la franja marca la zona del detalle).</p>
+          a la derecha, el perfil completo hasta 10 km (la franja marca la zona del detalle). En el Resumen del día, el valor
+          entre paréntesis es cuánto baja la temperatura cada 100 m a las 15 hs (mediana de los modelos, desde 200 m sobre
+          el suelo hasta el techo).</p>
         <p><b>Resumen de 7 días:</b> tocá un día para abrirlo, o un lugar para ir directo a su tarjeta en ese día.</p>
         <p><b>Barra horaria:</b> % de 9 a 18 hs. Tocá una hora para ver la tabla y el sondeo de ese momento.
           <b>Confianza:</b> cuántos modelos hay y cuánto coinciden en el viento del despegue.</p>
@@ -68,10 +70,10 @@
         <p id="clave-estado"></p>
       </div>
     </details>
-    <div class="version">versión 1.25</div>
+    <div class="version">versión 1.27</div>
   </footer>
 
-  <script src="config.js?v=1.25"></script>
-  <script src="app.js?v=1.25"></script>
+  <script src="config.js?v=1.27"></script>
+  <script src="app.js?v=1.27"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 # Prono 7 días Córdoba — contexto para continuar el trabajo
 
-Documento de traspaso para otra IA (o persona) que siga desarrollando esta web app. Describe qué hace, cómo calcula cada cosa, qué decisiones tomó el usuario y por qué, y qué falta comprobar. Versión de la app al escribir esto: **1.25**.
+Documento de traspaso para otra IA (o persona) que siga desarrollando esta web app. Describe qué hace, cómo calcula cada cosa, qué decisiones tomó el usuario y por qué, y qué falta comprobar. Versión de la app al escribir esto: **1.27**.
 
 ---
 
@@ -86,10 +86,11 @@ Con el **perfil mediano**:
 - Queda disponible el método anterior del usuario (`metodoTecho: "rocio"`): primer mínimo de T − Td subiendo desde el suelo (GFS), validado si arriba T − Td vuelve a subir ≥ 2 °C en 800 m. Se abandonó porque saltaba entre horas.
 
 ### 6.4 Sondeo (sí/no, solo GFS)
-- Puntos GFS del suelo al techo. **Regresión lineal** de T y Td contra altura.
+- Puntos GFS desde **200 m sobre el suelo** (`sondeoDesdeSuelo`, desde v1.26; antes incluía el punto de 2 m, cuyo calentamiento superficial inclinaba la recta) hasta el techo. **Regresión lineal** de T y Td contra altura. Con menos de 2 puntos en ese tramo, el sondeo no aprueba.
 - Aprueba si la T baja más de **5,71 °C/km** y el Td baja menos de **4,47 °C/km**.
 - Son exactamente los umbrales del usuario (pendiente T entre −1400 y 0; pendiente DP entre 0 y 1900, en m/°C sobre valores "normalizados" = valor + 0,5 °C por cada 100 m) traducidos a física. Se cambió de promediar pendientes por tramo a una regresión porque los tramos con diferencia casi nula daban pendientes enormes (ej. 3123) e inestables.
 - Pulgar: 👍 cumple las dos, 🤏 cumple una, 👎 ninguna (para el puntaje sigue siendo sí/no).
+- "Descenso prom. temp. capa útil" (solo informativo): mediana de las pendientes de T de los 7 modelos, también desde 200 m sobre el suelo hasta el techo. Desde v1.27 aparece al inicio de la frase "Sondeo:" del Resumen del día como "(-0,9°C/100m)", valor de las 15 hs.
 - Ya no se muestra ningún título ni texto encima del gráfico (el usuario lo pidió). El descenso de T (mediana entre modelos) se sigue calculando.
 - El **gráfico** usa el perfil mediano de todos los modelos (no GFS). Los 2/3 izquierdos: inclinado tipo skew‑T simple, isotermas cada 5 °C, hasta 5.500 m, con la línea del aire del suelo subiendo, sin líneas de techo. El 1/3 derecho: perfil completo sin inclinar hasta 10 km (niveles altos), con una franja que marca la zona del detalle. En el borde derecho de cada panel, flechas de dirección del viento (hacia donde sopla) en todas las alturas disponibles; si dos quedan a menos de 11 px, se dibuja una sola.
 
