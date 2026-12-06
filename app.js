@@ -92,7 +92,8 @@
     });
     // Niveles altos, solo para el gráfico completo del sondeo
     (C.nivelesAltos || []).filter((p) => !reducido || NIVELES_STD_ALTOS.includes(p)).forEach((p) => {
-      v.push(`temperature_${p}hPa`, `relative_humidity_${p}hPa`, `geopotential_height_${p}hPa`);
+      v.push(`temperature_${p}hPa`, `relative_humidity_${p}hPa`, `geopotential_height_${p}hPa`,
+        `wind_speed_${p}hPa`, `wind_direction_${p}hPa`);
     });
     return v;
   }
@@ -326,7 +327,9 @@
       let z = g(`geopotential_height_${p}hPa`);
       if (!esNum(z)) z = ref ? zISA(p) + (ref.z - zISA(ref.p)) : zISA(p);
       const T = g(`temperature_${p}hPa`), RH = g(`relative_humidity_${p}hPa`);
-      return { z, T, Td: rocio(T, esNum(RH) ? Math.max(0, Math.min(100, RH)) : null) };
+      const ws = g(`wind_speed_${p}hPa`), wd = g(`wind_direction_${p}hPa`);
+      const [u, v] = esNum(ws) && esNum(wd) ? aUV(ws, wd) : [null, null];
+      return { z, T, Td: rocio(T, esNum(RH) ? Math.max(0, Math.min(100, RH)) : null), u, v };
     });
   }
 
@@ -397,7 +400,9 @@
     const altos = (C.nivelesAltos || []).map((p, k) => {
       const col = perfiles.map((pr) => pr.altos && pr.altos[k]).filter(Boolean);
       const z = mediana(col.map((o) => o.z)), T = mediana(col.map((o) => o.T)), Td = mediana(col.map((o) => o.Td));
-      return esNum(z) && esNum(T) ? [Math.round(z), r1(T), r1(Td)] : null;
+      const u = mediana(col.map((o) => o.u)), v = mediana(col.map((o) => o.v));
+      const wd = esNum(u) && esNum(v) ? deUV(u, v) : null;
+      return esNum(z) && esNum(T) ? [Math.round(z), r1(T), r1(Td), esNum(wd) ? Math.round(wd) : null] : null;
     }).filter(Boolean);
     return { niv, sup, vm, nm: perfiles.length, conv, altos };
   }
@@ -1253,7 +1258,7 @@
   // ===================================================================
   // PANTALLA
   // ===================================================================
-  const CLAVE = "pronoTermico:v5";
+  const CLAVE = "pronoTermico:v6";
   const S = { A: null, R: null, tab: "resumen", hora: {}, ampliado: {}, cargando: false, errores: {} };
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -1390,14 +1395,14 @@
     const filas = dias.map((f) => {
       const d = infoDia(f);
       const chips = ordenados(f).map(({ L, a }) => a
-        ? `<span class="chip" style="--h:${hue(a.pct)}" data-act="lugar" data-tab="${f}" data-l="${L.id}">${esc(L.nombre)} <b>${a.pct}</b></span>`
+        ? `<span class="chip" style="--h:${hue(a.pct)}" data-act="lugar" data-tab="${f}" data-l="${L.id}">${esc(L.nombre)}${L.extra ? ` <i class="ex">extra</i>` : ""} <b>${a.pct}</b></span>`
         : `<span class="chip sd" data-act="lugar" data-tab="${f}" data-l="${L.id}">${esc(L.nombre)} —</span>`).join("");
       return `<li><button class="dia-fila" data-act="tab" data-tab="${f}">
         <span class="dia-n">${d.corto}<small>${d.sub}</small></span><span class="chips">${chips}</span></button></li>`;
     }).join("");
     return `<h2 class="tit">Próximos ${dias.length} días · ${C.horaRef} hs</h2>
       <p class="nota">% de vuelo por lugar, de mayor a menor. Tocá un día o un lugar para ver el detalle.</p>
-      <ol class="dias">${filas}</ol>`;
+      <ol class="dias">${filas}</ol>${htmlExtras()}`;
   }
 
   function htmlDia(f) {
@@ -1514,10 +1519,24 @@
       <table class="perfil"><thead><tr><th>Altura</th><th>Viento<small>km/h</small></th><th>Temp</th><th>Hum</th><th>Dir</th><th class="nub">Nubes</th><th class="term">Term.<small>m/s</small></th></tr></thead><tbody>${filas}</tbody></table>
       ${htmlResumenDia(resumen)}
       <div class="sondeo">${svgSondeo(a)}
-      <div class="leyenda"><span class="lt">— temperatura</span><span class="ltd">— rocío</span><span class="lpa">··· aire del suelo subiendo</span><span>derecha: hasta 12 km</span></div></div></div>`;
+      <div class="leyenda"><span class="lt">— temperatura</span><span class="ltd">— rocío</span><span class="lpa">··· aire del suelo subiendo</span><span>derecha: hasta 10 km</span></div></div></div>`;
   }
 
   let contadorSvg = 0;
+
+  // Dirección del viento en todas las alturas disponibles: suelo + niveles medianos + niveles altos
+  function flechasViento(a, zMax) {
+    const lista = [[a.elev, a.H.sup.wd]];
+    a.H.niv.forEach((n) => { if (esNum(n.z) && n.z > a.elev + 10) lista.push([n.z, n.wd]); });
+    (a.H.altos || []).forEach((v) => lista.push([v[0], v[3]]));
+    return lista.filter((f) => esNum(f[0]) && esNum(f[1]) && f[0] <= zMax).sort((p, q) => p[0] - q[0]);
+  }
+  // Flechas hacia donde sopla; si dos quedan a menos de 11 px se dibuja solo la primera (no se enciman)
+  function dibujarFlechas(lista, x, Y) {
+    let ultimaY = Infinity;
+    return lista.filter(([z]) => { const y = Y(z); if (ultimaY - y < 11) return false; ultimaY = y; return true; })
+      .map(([z, wd]) => `<path class="fl" d="M0,-4.5 L3.2,0.3 L1.1,0.3 L1.1,4.5 L-1.1,4.5 L-1.1,0.3 L-3.2,0.3 Z" transform="translate(${x},${Y(z).toFixed(1)}) rotate(${Math.round((wd + 180) % 360)})"/>`).join("");
+  }
   // Sondeo inclinado (estilo skew-T simple, sin logaritmos): 2/3 izquierdos con detalle hasta 5.500 m
   function svgSondeo(a) {
     const pts = a.ptsMed;
@@ -1553,10 +1572,11 @@
     }
     const parcela = `<line class="pa" x1="${X(T0, zs)}" y1="${Y(zs)}" x2="${X(T0 - 9.8 * (zPa - zs) / 1000, zPa)}" y2="${Y(zPa)}"/>`;
     const suelo = `<rect x="${ml}" y="${Y(a.elev)}" width="${W - ml - mr}" height="${Math.max(0, Y(z0) - Y(a.elev))}" class="tierra"/>`;
+    const flechasSvg = dibujarFlechas(flechasViento(a, z1).filter((f) => f[0] >= z0), W - mr - 8, Y);
     return `<svg class="svg-sondeo" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Sondeo">
       <defs><clipPath id="${id}"><rect x="${ml}" y="${mt}" width="${W - ml - mr}" height="${Hh - mt - mb}"/></clipPath></defs>
-      <g clip-path="url(#${id})">${g}${suelo}${parcela}${linea("Td", "ltd")}${linea("T", "lt")}</g>
-      ${txt}<text x="${ml + 3}" y="${mt + 9}" class="ax">m</text><text x="${W - mr - 3}" y="${mt + 9}" class="ax" text-anchor="end">mediana de ${a.H.nm} modelos</text>
+      <g clip-path="url(#${id})">${g}${suelo}${parcela}${linea("Td", "ltd")}${linea("T", "lt")}</g>${flechasSvg}
+      ${txt}<text x="${ml + 3}" y="${mt + 9}" class="ax">m</text><text x="${W - mr - 16}" y="${mt + 9}" class="ax" text-anchor="end">mediana de ${a.H.nm} modelos</text>
       ${svgSondeoCompleto(a, W - mr + 18, W - 4, Hh, mt, mb)}</svg>`;
   }
 
@@ -1565,24 +1585,251 @@
     const pts = a.ptsMed.concat((a.H.altos || []).map((v) => ({ z: v[0], T: v[1], Td: v[2] })))
       .filter((p) => esNum(p.z) && esNum(p.T)).sort((p, q) => p.z - q.z);
     if (pts.length < 2) return "";
-    const Z1 = 12000, Tmin = -70, Tmax = 35;
+    const Z1 = 10000, Tmin = -60, Tmax = 35;
     const X = (T) => x0 + ((Math.max(Tmin, Math.min(Tmax, T)) - Tmin) / (Tmax - Tmin)) * (x1 - x0);
     const Y = (z) => mt + (1 - Math.min(z, Z1) / Z1) * (Hh - mt - mb);
     const zDet0 = Math.floor(a.elev / 500) * 500;
     let g = `<rect x="${x0}" y="${Y(5500).toFixed(1)}" width="${x1 - x0}" height="${(Y(zDet0) - Y(5500)).toFixed(1)}" class="zona"/>`;
     let txt = "";
-    [4000, 8000, 12000].forEach((z) => {
+    [4000, 8000, 10000].forEach((z) => {
       g += `<line x1="${x0}" x2="${x1}" y1="${Y(z).toFixed(1)}" y2="${Y(z).toFixed(1)}" class="gr"/>`;
-      txt += `<text x="${x0 + 2}" y="${(Y(z) + (z === 12000 ? 9 : -2)).toFixed(1)}" class="ax">${z / 1000} km</text>`;
+      txt += `<text x="${x0 + 2}" y="${(Y(z) + (z === 10000 ? 9 : -2)).toFixed(1)}" class="ax">${z / 1000} km</text>`;
     });
-    [-60, -30, 0, 30].forEach((T) => {
+    [-50, -25, 0, 25].forEach((T) => {
       g += `<line x1="${X(T).toFixed(1)}" x2="${X(T).toFixed(1)}" y1="${mt}" y2="${Hh - mb}" class="iso"/>`;
       txt += `<text x="${X(T).toFixed(1)}" y="${Hh - 4}" class="ax" text-anchor="middle">${T}°</text>`;
     });
     const linea = (k, cls) => `<polyline class="${cls}" points="${pts.filter((p) => esNum(p[k]) && p.z <= Z1 + 500)
       .map((p) => `${X(p[k]).toFixed(1)},${Y(p.z).toFixed(1)}`).join(" ")}"/>`;
-    return `<line x1="${x0 - 9}" x2="${x0 - 9}" y1="${mt}" y2="${Hh - mb}" class="div"/>${g}${linea("Td", "ltd")}${linea("T", "lt")}${txt}`;
+    const fl = dibujarFlechas(flechasViento(a, Z1), x1 - 5, Y);
+    return `<line x1="${x0 - 9}" x2="${x0 - 9}" y1="${mt}" y2="${Hh - mb}" class="div"/>${g}${linea("Td", "ltd")}${linea("T", "lt")}${txt}${fl}`;
   }
+
+  // ---------- Lugares extra (guardados en el teléfono) ----------
+  const CLAVE_EXTRAS = "pronoTermico:extras";
+  const MAX_EXTRAS = 4;
+  const LUGARES_FIJOS = C.lugares.slice();
+  // Alturas elegibles (en pantalla en metros; por dentro, presión)
+  const ALTURAS = [[950, 500], [925, 800], [900, 1000], [875, 1200], [850, 1500], [825, 1800], [800, 2000],
+    [775, 2200], [750, 2500], [725, 2800], [700, 3000]];
+  const mAlt = (p) => { const x = ALTURAS.find((a) => a[0] === p); return x ? x[1] : Math.round(zISA(p) / 100) * 100; };
+
+  function leerExtras() {
+    try { const x = JSON.parse(localStorage.getItem(CLAVE_EXTRAS) || "[]"); return Array.isArray(x) ? x : []; } catch (e) { return []; }
+  }
+  function guardarExtras(lista) {
+    try { localStorage.setItem(CLAVE_EXTRAS, JSON.stringify(lista)); } catch (e) { /* sin espacio */ }
+  }
+  function aplicarExtras() {
+    C.lugares = LUGARES_FIJOS.concat(leerExtras().slice(0, MAX_EXTRAS).map((x) => Object.assign({}, x, { extra: true })));
+  }
+
+  // Coordenadas o link de Google Maps → [lat, lon] o null
+  function parseUbicacion(txt) {
+    const t = decodeURIComponent(String(txt || "")).replace(/\s+/g, " ").trim();
+    if (!t) return null;
+    const pats = [/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/, /@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/,
+      /[?&](?:q|query|ll|destination|center)=(-?\d+(?:\.\d+)?),\s*\+?(-?\d+(?:\.\d+)?)/,
+      /\/(?:place|search|dir)\/(?:[^/]*\/)?(-?\d+(?:\.\d+)?),\s*\+?(-?\d+(?:\.\d+)?)/,
+      /^(-?\d+(?:\.\d+)?)\s*[, ;]\s*(-?\d+(?:\.\d+)?)$/];
+    for (const p of pats) {
+      const m = t.match(p);
+      if (m) {
+        const lat = +m[1], lon = +m[2];
+        if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) return [Math.round(lat * 1e4) / 1e4, Math.round(lon * 1e4) / 1e4];
+      }
+    }
+    return null;
+  }
+  const esLinkCorto = (t) => /goo\.gl|maps\.app/.test(String(t || ""));
+
+  // Validación común (formulario e importación). Devuelve el lugar limpio o un texto de error.
+  function validarExtra(x) {
+    if (!x || typeof x !== "object") return "datos inválidos";
+    const nombre = String(x.nombre || "").trim().slice(0, 20);
+    if (!nombre) return "falta el nombre";
+    if (!esNum(+x.lat) || !esNum(+x.lon) || Math.abs(x.lat) > 90 || Math.abs(x.lon) > 180) return "faltan coordenadas válidas";
+    const filas = (x.viento || []).map((v) => ({ hPa: +v.hPa, max: Math.round(+v.max), dirs: String(v.dirs || "").split(/\s+/).filter((d) => DIR16.includes(d)).join(" ") }));
+    if (!filas.length) return "falta al menos una altura de viento";
+    for (const f of filas) {
+      if (!C.niveles.includes(f.hPa)) return "hay una altura sin elegir";
+      if (!(f.max > 0)) return "falta la velocidad máxima de una altura";
+      if (!f.dirs) return `elegí al menos una dirección útil en ${mAlt(f.hPa).toLocaleString("es-AR")} m`;
+    }
+    if (new Set(filas.map((f) => f.hPa)).size !== filas.length) return "hay dos filas con la misma altura";
+    if (!C.niveles.includes(+x.techoMinHPa)) return "falta el techo mínimo";
+    filas.sort((a, b) => b.hPa - a.hPa); // la más baja (despegue) primero
+    return { id: x.id || `ex${Date.now().toString(36)}`, nombre, lat: +x.lat, lon: +x.lon, techoMinHPa: +x.techoMinHPa, viento: filas };
+  }
+
+  // Estado del formulario
+  function formDesde(L) {
+    return {
+      id: L ? L.id : null, nombre: L ? L.nombre : "", ubic: L ? `${L.lat}, ${L.lon}` : "",
+      coords: L ? [L.lat, L.lon] : null, elev: null, techo: L ? L.techoMinHPa : 800,
+      filas: L ? L.viento.map((v) => ({ hPa: v.hPa, max: v.max, dirs: v.dirs.split(/\s+/) })) : [{ hPa: null, max: 18, dirs: [] }],
+      error: "",
+    };
+  }
+  let timerElev = null;
+  function buscarElevacion(coords) {
+    clearTimeout(timerElev);
+    timerElev = setTimeout(async () => {
+      const r = await pedir(`https://api.open-meteo.com/v1/elevation?latitude=${coords[0]}&longitude=${coords[1]}`, 8000, 8000);
+      const e = r.json && r.json.elevation && r.json.elevation[0];
+      if (!S.form || !esNum(e)) return;
+      S.form.elev = e;
+      // Sugerencia de despegue: primera altura por encima del terreno
+      const sug = ALTURAS.find((a) => a[1] >= e - 50);
+      if (sug && S.form.filas[0] && S.form.filas[0].hPa === null) S.form.filas[0].hPa = sug[0];
+      repintarExtras();
+    }, 500);
+  }
+
+  function opcionesAltura(sel, conVacio) {
+    return (conVacio ? `<option value="">elegir…</option>` : "") +
+      ALTURAS.map(([p, m]) => `<option value="${p}"${p === sel ? " selected" : ""}>~${m.toLocaleString("es-AR")} m</option>`).join("");
+  }
+  function htmlRosa(i, dirs) {
+    return `<div class="rosa">${DIR16.map((d, k) => {
+      const a = (k * 22.5 * Math.PI) / 180, x = 88 + 72 * Math.sin(a) - 16, y = 86 - 70 * Math.cos(a) - 10;
+      return `<button type="button" class="rd${dirs.includes(d) ? " on" : ""}" style="left:${x.toFixed(0)}px;top:${y.toFixed(0)}px" data-act="ex-dir" data-i="${i}" data-d="${d}">${d}</button>`;
+    }).join("")}<span class="rc">tocá las<br>útiles</span></div>`;
+  }
+  function htmlFormExtra() {
+    const F = S.form;
+    const okUb = F.coords
+      ? `<div class="ok">✓ ${F.coords[0]}, ${F.coords[1]}${esNum(F.elev) ? ` · terreno ${fmtM(F.elev)}` : ""}</div>`
+      : F.ubic ? `<div class="mal">${esLinkCorto(F.ubic) ? "Los links cortos (maps.app.goo.gl) no se pueden leer: abrilo y copiá el link completo o las coordenadas." : "No se encontraron coordenadas."}</div>` : "";
+    const filas = F.filas.map((f, i) => `<div class="nivel">
+        <div class="nh"><b>${i === 0 ? "Despegue" : "Altura"}</b>
+          <select data-campo="hPa" data-i="${i}">${opcionesAltura(f.hPa, f.hPa === null)}</select>
+          <label>máx <input type="number" inputmode="numeric" min="1" max="99" value="${esNum(f.max) ? f.max : ""}" data-campo="max" data-i="${i}"> km/h</label>
+          ${F.filas.length > 1 ? `<button type="button" class="quitar" data-act="ex-fila-menos" data-i="${i}">Quitar</button>` : ""}</div>
+        ${htmlRosa(i, f.dirs)}</div>`).join("");
+    const copiar = C.lugares.filter((L) => L.id !== F.id).map((L) => `<option value="${L.id}">${esc(L.nombre)}</option>`).join("");
+    return `<h3>${F.id ? "Editar lugar" : "Nuevo lugar"}</h3>
+      <label class="c">Nombre</label><input class="t" maxlength="20" value="${esc(F.nombre)}" data-campo="nombre">
+      <label class="c">Ubicación: coordenadas o link de Google Maps</label>
+      <input class="t" value="${esc(F.ubic)}" placeholder="-31.405, -64.782" data-campo="ubic">${okUb}
+      <label class="c">Copiar parámetros de</label><select class="t" data-campo="copiar"><option value="">—</option>${copiar}</select>
+      <label class="c">Techo mínimo</label><select class="t" data-campo="techo">${opcionesAltura(F.techo, false)}</select>
+      <label class="c">Viento por altura (la primera es el despegue)</label>${filas}
+      ${F.filas.length < 5 ? `<button type="button" class="add chico" data-act="ex-fila-mas">+ Agregar altura</button>` : ""}
+      ${F.error ? `<div class="mal">${esc(F.error)}</div>` : ""}
+      <div class="btns"><button type="button" class="btn-sec" data-act="ex-cancelar">Cancelar</button>
+        <button type="button" class="btn" data-act="ex-guardar">Guardar y calcular</button></div>`;
+  }
+  function htmlExtras() {
+    if (S.form) return `<section class="card extras form" id="extras">${htmlFormExtra()}</section>`;
+    const lista = leerExtras().map((x) => S.borrar === x.id
+      ? `<div class="conf"><b>¿Eliminar «${esc(x.nombre)}»?</b> Se borra de este teléfono y deja de pronosticarse.
+          <div class="btns"><button type="button" class="btn-sec" data-act="ex-borrar-no">No</button>
+          <button type="button" class="btn rojo" data-act="ex-borrar-si" data-id="${x.id}">Eliminar</button></div></div>`
+      : `<div class="ext"><span><b>${esc(x.nombre)}</b> <small>· ${x.lat}, ${x.lon} · ${x.viento.length} ${x.viento.length === 1 ? "altura" : "alturas"}</small></span>
+          <span class="ext-b"><button type="button" class="mini" data-act="ex-editar" data-id="${x.id}">Editar</button>
+          <button type="button" class="mini del" data-act="ex-eliminar" data-id="${x.id}">Eliminar</button></span></div>`).join("");
+    const n = leerExtras().length;
+    return `<section class="card extras" id="extras"><h3>Lugares extra</h3>${lista || `<p class="nota">Todavía no agregaste lugares.</p>`}
+      ${n < MAX_EXTRAS ? `<button type="button" class="add" data-act="ex-nuevo">+ Agregar lugar</button>` : ""}
+      <div class="ext-io"><button type="button" class="mini" data-act="ex-exportar"${n ? "" : " disabled"}>Exportar</button>
+        <button type="button" class="mini" data-act="ex-importar">Importar</button>
+        <input type="file" id="ex-archivo" accept=".json,application/json" hidden></div>
+      ${S.msgExtras ? `<p class="ok">${esc(S.msgExtras)}</p>` : ""}
+      <p class="nota">Se guardan en este teléfono. Máximo ${MAX_EXTRAS} extras.</p></section>`;
+  }
+  function repintarExtras() {
+    const el = document.getElementById("extras");
+    if (el) el.outerHTML = htmlExtras();
+  }
+
+  // Después de cambiar la lista: si cambian coordenadas o alturas hay que descargar; si no, solo recalcular
+  function trasCambioExtras(descargar) {
+    const firmaAntes = firma();
+    aplicarExtras();
+    if (descargar || firma() !== firmaAntes && descargar !== false) {
+      render();
+      actualizar();
+    } else {
+      if (S.A) { S.R = analizarTodo(S.A); guardarCache(S.A, S.errores); }
+      render();
+    }
+  }
+
+  function guardarForm() {
+    const F = S.form;
+    const lugar = validarExtra({ id: F.id, nombre: F.nombre, lat: F.coords && F.coords[0], lon: F.coords && F.coords[1],
+      techoMinHPa: F.techo, viento: F.filas.map((f) => ({ hPa: f.hPa, max: f.max, dirs: f.dirs.join(" ") })) });
+    if (typeof lugar === "string") { F.error = `No se puede guardar: ${lugar}.`; repintarExtras(); return; }
+    const lista = leerExtras();
+    const prev = lista.find((x) => x.id === lugar.id);
+    const descargar = !prev || prev.lat !== lugar.lat || prev.lon !== lugar.lon ||
+      prev.viento.map((v) => v.hPa).join() !== lugar.viento.map((v) => v.hPa).join() || prev.techoMinHPa !== lugar.techoMinHPa;
+    if (prev) lista[lista.indexOf(prev)] = lugar; else lista.push(lugar);
+    guardarExtras(lista.slice(0, MAX_EXTRAS));
+    S.form = null;
+    S.msgExtras = prev ? `«${lugar.nombre}» actualizado.` : `«${lugar.nombre}» agregado.`;
+    trasCambioExtras(descargar);
+  }
+
+  function exportarExtras() {
+    const datos = JSON.stringify({ app: "prono7dias", version: 1, extras: leerExtras() }, null, 2);
+    const url = URL.createObjectURL(new Blob([datos], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = "prono-extras.json";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+  function importarExtras(archivo) {
+    const lector = new FileReader();
+    lector.onload = () => {
+      let datos;
+      try { datos = JSON.parse(lector.result); } catch (e) { S.msgExtras = "El archivo no es válido."; repintarExtras(); return; }
+      const lista = (Array.isArray(datos) ? datos : datos.extras || []).map(validarExtra).filter((x) => typeof x === "object");
+      const ids = new Set(LUGARES_FIJOS.map((L) => L.id));
+      lista.forEach((x, i) => { if (ids.has(x.id)) x.id = `ex${Date.now().toString(36)}${i}`; ids.add(x.id); });
+      if (!lista.length) { S.msgExtras = "El archivo no tiene lugares válidos."; repintarExtras(); return; }
+      guardarExtras(lista.slice(0, MAX_EXTRAS));
+      const k = Math.min(lista.length, MAX_EXTRAS);
+      S.msgExtras = k === 1 ? "Importado 1 lugar." : `Importados ${k} lugares.`;
+      trasCambioExtras(true);
+    };
+    lector.readAsText(archivo);
+  }
+
+  // Campos del formulario (se guardan en el estado sin repintar, para no perder el teclado)
+  document.addEventListener("input", (ev) => {
+    const el = ev.target;
+    if (!S.form || !el.dataset || !el.dataset.campo) return;
+    const c = el.dataset.campo, i = +el.dataset.i;
+    if (c === "nombre") S.form.nombre = el.value;
+    else if (c === "max") S.form.filas[i].max = el.value === "" ? null : +el.value;
+    else if (c === "ubic") {
+      S.form.ubic = el.value;
+      const co = parseUbicacion(el.value);
+      const cambio = JSON.stringify(co) !== JSON.stringify(S.form.coords);
+      S.form.coords = co;
+      if (cambio) { S.form.elev = null; if (co) buscarElevacion(co); }
+      const fb = el.nextElementSibling;
+      const nuevo = document.createElement("div");
+      nuevo.innerHTML = co ? `<div class="ok">✓ ${co[0]}, ${co[1]}</div>` : el.value ? `<div class="mal">${esLinkCorto(el.value) ? "Los links cortos (maps.app.goo.gl) no se pueden leer: abrilo y copiá el link completo o las coordenadas." : "No se encontraron coordenadas."}</div>` : "";
+      if (fb && (fb.classList.contains("ok") || fb.classList.contains("mal"))) fb.remove();
+      if (nuevo.firstChild) el.after(nuevo.firstChild);
+    }
+  });
+  document.addEventListener("change", (ev) => {
+    const el = ev.target;
+    if (el.id === "ex-archivo" && el.files && el.files[0]) { importarExtras(el.files[0]); return; }
+    if (!S.form || !el.dataset || !el.dataset.campo) return;
+    const c = el.dataset.campo, i = +el.dataset.i;
+    if (c === "hPa") { S.form.filas[i].hPa = el.value ? +el.value : null; }
+    else if (c === "techo") S.form.techo = +el.value;
+    else if (c === "copiar" && el.value) {
+      const L = C.lugares.find((x) => x.id === el.value);
+      if (L) { S.form.techo = L.techoMinHPa; S.form.filas = L.viento.map((v) => ({ hPa: v.hPa, max: v.max, dirs: v.dirs.split(/\s+/) })); }
+      repintarExtras();
+    }
+  });
 
   // ---------- Eventos ----------
   document.addEventListener("click", (ev) => {
@@ -1590,6 +1837,29 @@
     if (!b) return;
     const act = b.dataset.act;
     if (act === "actualizar") actualizar();
+    else if (act === "ex-nuevo") { S.form = formDesde(null); S.msgExtras = ""; repintarExtras(); }
+    else if (act === "ex-editar") {
+      const L = leerExtras().find((x) => x.id === b.dataset.id);
+      if (L) { S.form = formDesde(L); S.msgExtras = ""; if (S.form.coords) buscarElevacion(S.form.coords); repintarExtras(); }
+    } else if (act === "ex-cancelar") { S.form = null; repintarExtras(); }
+    else if (act === "ex-guardar") guardarForm();
+    else if (act === "ex-dir") {
+      const f = S.form.filas[+b.dataset.i], d = b.dataset.d;
+      f.dirs = f.dirs.includes(d) ? f.dirs.filter((x) => x !== d) : f.dirs.concat(d);
+      b.classList.toggle("on");
+    } else if (act === "ex-fila-mas") { S.form.filas.push({ hPa: null, max: 20, dirs: [] }); repintarExtras(); }
+    else if (act === "ex-fila-menos") { S.form.filas.splice(+b.dataset.i, 1); repintarExtras(); }
+    else if (act === "ex-eliminar") { S.borrar = b.dataset.id; S.msgExtras = ""; repintarExtras(); }
+    else if (act === "ex-borrar-no") { S.borrar = null; repintarExtras(); }
+    else if (act === "ex-borrar-si") {
+      const lista = leerExtras().filter((x) => x.id !== b.dataset.id);
+      const nombre = (leerExtras().find((x) => x.id === b.dataset.id) || {}).nombre || "";
+      guardarExtras(lista);
+      S.borrar = null;
+      S.msgExtras = `«${nombre}» eliminado.`;
+      trasCambioExtras(false);
+    } else if (act === "ex-exportar") exportarExtras();
+    else if (act === "ex-importar") { const inp = document.getElementById("ex-archivo"); if (inp) { inp.value = ""; inp.click(); } }
     else if (act === "guardar-clave") {
       const v = (document.getElementById("apikey").value || "").trim();
       if (!v) return;
@@ -1635,6 +1905,7 @@
 
   // ---------- Inicio ----------
   function iniciar() {
+    aplicarExtras();
     pieVersion();
     const c = leerCache();
     if (c) {

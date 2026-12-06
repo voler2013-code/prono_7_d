@@ -1,6 +1,6 @@
 # Prono 7 días Córdoba — contexto para continuar el trabajo
 
-Documento de traspaso para otra IA (o persona) que siga desarrollando esta web app. Describe qué hace, cómo calcula cada cosa, qué decisiones tomó el usuario y por qué, y qué falta comprobar. Versión de la app al escribir esto: **1.23**.
+Documento de traspaso para otra IA (o persona) que siga desarrollando esta web app. Describe qué hace, cómo calcula cada cosa, qué decisiones tomó el usuario y por qué, y qué falta comprobar. Versión de la app al escribir esto: **1.25**.
 
 ---
 
@@ -53,13 +53,13 @@ El **nivel más bajo** de cada lugar es el **despegue**. Rosa de 16 puntos en ca
 
 - **Una petición por modelo**, con los 6 lugares (lat/lon separados por comas) y 7 días (`forecast_days=7`), `timezone=America/Argentina/Buenos_Aires`, `wind_speed_unit=kmh`. Tres descargas en paralelo, con barra de progreso por modelo.
 - Modelos: `icon_seamless`, `gfs_seamless`, `meteofrance_seamless`, `ecmwf_ifs025`, `ukmo_seamless`, `gem_seamless`, `cma_grapes_global`.
-- Variables por nivel (1000 a 500 hPa, cada 25 hPa): temperatura, humedad relativa, velocidad y dirección del viento, altura geopotencial y nubosidad por nivel. Niveles altos (450 a 200 hPa, `nivelesAltos`): solo T, HR y altura, para el gráfico completo del sondeo. En superficie: T y HR a 2 m, viento y rachas a 10 m, precipitación, nubes bajas/medias/altas, CAPE.
+- Variables por nivel (1000 a 500 hPa, cada 25 hPa): temperatura, humedad relativa, velocidad y dirección del viento, altura geopotencial y nubosidad por nivel. Niveles altos (450 a 200 hPa, `nivelesAltos`): T, HR, altura y viento, para el gráfico completo del sondeo. En superficie: T y HR a 2 m, viento y rachas a 10 m, precipitación, nubes bajas/medias/altas, CAPE.
 - Si un modelo responde 400 (variable no disponible), se reintenta con un set **reducido** (niveles estándar, sin CAPE ni nubes por nivel).
 - **Consulta extra** chica por modelo: `sensible_heat_flux`, `shortwave_radiation` (térmica), `boundary_layer_height` (techo), `convective_inhibition` (CIN: "tapa" de las térmicas), `lifted_index` (tormentas), `weather_code` (niebla, llovizna, tormenta), `precipitation_probability` y `cloud_cover` (cielo cubierto). Si falla, se prueba con radiación + nubosidad + código; si falla también, se ignora.
 - **Esperas**: API paga 15 s hasta que el servidor empieza a responder (si no, pasa a la gratuita), gratuita 20 s con un reintento si hay tiempo; una vez que responde, hasta 30 s más para terminar de bajar (las respuestas de GEM son grandes; antes eso daba "error 200"); tope 60 s por modelo; consulta extra 10 s. Con 5 de 7 modelos se muestra un **adelanto** y se completa al terminar.
 - **API paga primero**: `customer-api.open-meteo.com` + `&apikey=`. Si falla (error, 429, sin respuesta), ese modelo se pide a `api.open-meteo.com`. Si la clave es rechazada (401/403), se deja de intentar la paga en esa sesión. La clave **no está en el repo**: el usuario la carga desde el pie de la app y queda en `localStorage` (`pronoTermico:apikey`). Razón: GitHub Pages gratis exige repo público y la clave quedaría expuesta. `config.apiKey` existe pero está vacío a propósito. El pie muestra "API paga", "API gratis" o "API paga n/7".
 - **Próxima actualización recomendada**: se leen los metadatos `https://api.open-meteo.com/data/{dominio}/static/meta.json` (no cuentan para el límite). Por modelo: `last_run_availability_time + update_interval_seconds + 10 min`. Se muestra el horario en que ya se actualizaron 5 de 7 modelos: "Datos de 14:09hs · Próx. actual. recom.: 17:40hs". Si los metadatos no llegan, se muestra solo "Datos de …".
-- **Caché**: los datos procesados se guardan en `localStorage` (`pronoTermico:v5`) 2 horas. Si cambian coordenadas, niveles o modelos (firma), se descarga de nuevo. Los puntajes se recalculan siempre al abrir, así que cambiar umbrales o pesos no obliga a descargar.
+- **Caché**: los datos procesados se guardan en `localStorage` (`pronoTermico:v6`) 2 horas. Si cambian coordenadas, niveles o modelos (firma), se descarga de nuevo. Los puntajes se recalculan siempre al abrir, así que cambiar umbrales o pesos no obliga a descargar.
 
 ## 6. Procesamiento meteorológico
 
@@ -91,7 +91,7 @@ Con el **perfil mediano**:
 - Son exactamente los umbrales del usuario (pendiente T entre −1400 y 0; pendiente DP entre 0 y 1900, en m/°C sobre valores "normalizados" = valor + 0,5 °C por cada 100 m) traducidos a física. Se cambió de promediar pendientes por tramo a una regresión porque los tramos con diferencia casi nula daban pendientes enormes (ej. 3123) e inestables.
 - Pulgar: 👍 cumple las dos, 🤏 cumple una, 👎 ninguna (para el puntaje sigue siendo sí/no).
 - Ya no se muestra ningún título ni texto encima del gráfico (el usuario lo pidió). El descenso de T (mediana entre modelos) se sigue calculando.
-- El **gráfico** usa el perfil mediano de todos los modelos (no GFS). Los 2/3 izquierdos: inclinado tipo skew‑T simple, isotermas cada 5 °C, hasta 5.500 m, con la línea del aire del suelo subiendo, sin líneas de techo. El 1/3 derecho: perfil completo sin inclinar hasta 12 km (niveles altos), con una franja que marca la zona del detalle.
+- El **gráfico** usa el perfil mediano de todos los modelos (no GFS). Los 2/3 izquierdos: inclinado tipo skew‑T simple, isotermas cada 5 °C, hasta 5.500 m, con la línea del aire del suelo subiendo, sin líneas de techo. El 1/3 derecho: perfil completo sin inclinar hasta 10 km (niveles altos), con una franja que marca la zona del detalle. En el borde derecho de cada panel, flechas de dirección del viento (hacia donde sopla) en todas las alturas disponibles; si dos quedan a menos de 11 px, se dibuja una sola.
 
 ### 6.5 Térmica (`metodoTermica: "deardorff"`)
 - **w\* de Deardorff** = (g/T · H/(ρ·cp) · zi)^(1/3); H = flujo de calor sensible (si no hay o es incoherente, 35% de la radiación solar); zi = techo − suelo; ρ por altura del suelo.
@@ -142,6 +142,7 @@ Pulgares en pantalla: Despegue, Viento, Sondeo, Techo, Nubes, Lluvia (👍 ≥ 0
   - Ya no se muestran el párrafo "15 hs" (está en la tabla), el aviso "Terreno … > despegue …" ni el texto sobre el gráfico del sondeo.
   - Lugares con menos de 50%: plegados, con un párrafo breve: "**No volable:** las 2 causas que más restan. **Aprovechable:** mejor tramo con % ≥ 30 (o "Nada aprovechable")", y botón "Ver detalle".
 - **Pie**: "¿Cómo leer esto?" (ayuda breve), "Clave API", versión y API usada.
+- **Lugares extra** (al fondo del Resumen): hasta 4, guardados solo en el teléfono (`localStorage`, clave `pronoTermico:extras`). Se cargan con coordenadas o un link de Google Maps (se extraen `@lat,lon`, `!3d…!4d…`, `q=`/`ll=`, `/place/lat,lon`; los links cortos maps.app.goo.gl no se pueden leer desde el navegador). Formulario con los mismos parámetros que los fijos: nombre, techo mínimo y filas de viento (altura en metros de una lista que por dentro es presión, máximo km/h y direcciones útiles en una rosa de 16 puntos); sugiere la altura de despegue con la elevación del terreno (API de elevación de Open-Meteo) y permite copiar parámetros de otro lugar. Se pueden editar, eliminar (con confirmación) y exportar/importar como `prono-extras.json`. Al agregar o cambiar coordenadas/alturas se vuelve a descargar todo; al eliminar o cambiar solo máximos/direcciones, solo se recalcula. En el Resumen llevan la marca "extra". Los fijos siguen en `config.js` (`LUGARES_FIJOS`); `C.lugares` = fijos + extras.
 
 ## 9. Pruebas y calibración
 
