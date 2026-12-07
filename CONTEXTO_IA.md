@@ -1,6 +1,7 @@
 # Prono 7 días Córdoba — contexto para continuar el trabajo
 
-Documento de traspaso para otra IA (o persona) que siga desarrollando esta web app. Describe qué hace, cómo calcula cada cosa, qué decisiones tomó el usuario y por qué, y qué falta comprobar. Versión de la app al escribir esto: **1.27**.
+Documento de traspaso para otra IA (o persona) que siga desarrollando esta web app. Describe qué hace, cómo calcula cada cosa, qué decisiones tomó el usuario y por qué, y qué falta comprobar. Versión de la app al escribir esto: **1.28**.
+- **Navegación**: al abrir un día desde el Resumen se agrega una entrada al historial (`history.pushState`); entre días se reemplaza. El botón "atrás" del navegador o del teléfono, estando en un día, vuelve al Resumen; en el Resumen sale de la app como siempre.
 
 ---
 
@@ -133,8 +134,8 @@ Pulgares en pantalla: Despegue, Viento, Sondeo, Techo, Nubes, Lluvia (👍 ≥ 0
   - **Resumen del día** (un solo bloque; palabra principal en negrita; solo frases que aporten; máximo 7, se omiten primero nubes menores y cambios de viento chicos). Orden:
     1. **Ventana volable** (horas ≥ 50%) + "planificá el vuelo entre X y Y hs" (tramo con térmica ≥ 1,5 m/s, sin riesgo de tormenta ni lluvia), o "Sin ventana volable";
     2. **Viento despegue** (no útil hasta X hs) / **Cambio viento despegue** (pasa a … fuera de las útiles, o sube a X km/h);
-    3. **Viento**: cambio brusco (≥ 10 km/h o ≥ 45° en 2 h) y/o **cizalladura** (≥ 15 km/h de diferencia o ≥ 60° de giro entre alturas a ≤ 600 m, debajo del techo);
-    4. **Sondeo**: arranque de térmicas (≥ 0,9 m/s); con CIN ≥ 40 J/kg, "débiles e intermitentes hasta ~X hs"; tramo y fuerza (≥ 1,5 m/s); "algo rotas arriba de X m" si hay cizalladura; "turbulentas" si ≥ 3 m/s con viento en altura ≥ 25 km/h; "capa poco inestable" si falla la pendiente de T;
+    3. **Viento**: cambio brusco (≥ 10 km/h o ≥ 45° en 2 h). El análisis de cizalladura se quitó en v1.28;
+    4. **Sondeo**: arranque de térmicas (≥ 0,9 m/s); con CIN ≥ 40 J/kg, "débiles e intermitentes hasta ~X hs"; tramo y fuerza (≥ 1,5 m/s); "turbulentas" si ≥ 3 m/s con viento en altura ≥ 25 km/h; "capa poco inestable" si falla la pendiente de T;
     5. **Techo**: evolución de la altura volable ("sube de X (h) a Y (h)", "baja a … a las …");
     6. **Nubes**: niebla (código 45/48), cúmulos desde X hs, "nublado/cubierto desde X hs (nubes medias 72% ~5.600 m)";
     7. **Lluvia acum.** 13-17hs: 5,1 mm (llovizna/chaparrones, prob. X%). Probabilidad de Open-Meteo o, si no hay, % de modelos con ≥ 0,2 mm;
@@ -156,5 +157,5 @@ Pulgares en pantalla: Despegue, Viento, Sondeo, Techo, Nubes, Lluvia (👍 ≥ 0
 - Actualización automática solo cuando salieron corridas nuevas (usando los metadatos) en lugar de cada 2 horas.
 - Aviso "Hay modelos nuevos" junto al botón Actualizar.
 - Corregir la base de nube con un margen fijo si sigue dando más alta que SkySight.
-- Calibrar los umbrales nuevos del resumen (CIN, cizalladura, tormentas, Sur) con días reales.
+- Calibrar los umbrales nuevos del resumen (CIN, tormentas, Sur) con días reales.
 - Lluvia después de las 18 hs no se ve (solo se guardan las horas 9–18 para el análisis).

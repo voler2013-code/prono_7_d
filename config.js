@@ -180,8 +180,6 @@ window.CONFIG = {
     cinAlto: 40,               // J/kg: "tapa" que frena las térmicas (débiles e intermitentes)
     termicaBuena: 1.5,         // m/s de aire: térmica aprovechable para planificar el vuelo
     termicaFuerte: 3,          // m/s de aire: térmica fuerte
-    cizallaKmh: 15,            // km/h de diferencia de viento entre alturas cercanas (≤ 600 m)...
-    cizallaDir: 60,            // ...o grados de giro, con viento ≥ 10 km/h en ambas
     probLluviaAviso: 40,       // % de probabilidad para avisar lluvia aunque los mm sean pocos
     surBajaTemp: 3,            // Entrada de Sur: en 3 h la temperatura baja al menos esto (°C)...
     surSubeVel: 10,            // ...y el viento sube esto (km/h) o las rachas llegan a surRacha

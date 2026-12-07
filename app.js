@@ -933,21 +933,7 @@
   const esSur = (wd) => esNum(wd) && wd >= 168.75 && wd <= 236.25; // S, SSO, SO
   const fmtProb = (p) => `prob. ${Math.round(p / 10) * 10}%`;
 
-  // Cizalladura: mayor diferencia de viento entre alturas cercanas (≤ 600 m), del despegue al techo
-  function cizalla(a) {
-    const niv = a.H.niv.filter((n) => esNum(n.z) && n.z > a.elev + 10 && n.z <= a.techo.z + 1 && esNum(n.ws) && esNum(n.wd))
-      .sort((x, y) => x.z - y.z);
-    let mejor = null;
-    for (let i = 0; i < niv.length; i++) {
-      for (let j = i + 1; j < niv.length && niv[j].z - niv[i].z <= 600; j++) {
-        const [u1, v1] = aUV(niv[i].ws, niv[i].wd), [u2, v2] = aUV(niv[j].ws, niv[j].wd);
-        const dv = Math.hypot(u2 - u1, v2 - v1);
-        const giro = niv[i].ws >= 10 && niv[j].ws >= 10 ? angDiff(niv[i].wd, niv[j].wd) : 0;
-        if ((dv >= U.cizallaKmh || giro >= U.cizallaDir) && (!mejor || dv > mejor.dv)) mejor = { a: niv[i], b: niv[j], dv };
-      }
-    }
-    return mejor;
-  }
+
 
   // Riesgo convectivo de una hora: 0 nada, 1 nubes de evolución, 2 tormentas posibles, 3 probables
   function riesgoConvectivo(a) {
@@ -1004,7 +990,7 @@
       if (fuerte) F.push(["Cambio viento despegue", `: sube a ${Math.round(despegue(an[fuerte]).ws)} km/h desde las ${fuerte} hs.`, 0]);
     }
 
-    // Viento: cambios bruscos y cizalladura
+    // Viento: cambios bruscos
     const vtxt = [];
     for (const h of hs) {
       const a = an[h], b = an[h + 2];
@@ -1020,11 +1006,7 @@
         }
       }
     }
-    const horasCiz = [C.horaRef].concat(vol.filter((h) => h !== C.horaRef));
-    let ciz = null;
-    for (const h of horasCiz) { if (an[h] && (ciz = cizalla(an[h]))) break; }
-    if (ciz) vtxt.push(`cizalladura entre ${fmtM(ciz.a.z)} y ${fmtM(ciz.b.z)} (de ${dirLabel(ciz.a.wd)} ${Math.round(ciz.a.ws)} a ${dirLabel(ciz.b.wd)} ${Math.round(ciz.b.ws)} km/h)`);
-    if (vtxt.length) F.push(["Viento", `: ${vtxt.join("; ")}.`, ciz ? 1 : 2]);
+    if (vtxt.length) F.push(["Viento", `: ${vtxt.join("; ")}.`, 2]);
 
     // Sondeo: descenso de temperatura a las 15 hs (mediana de modelos), luego arranque, fuerza y turbulencia
     const desc = ref && ref.sondeo && esNum(ref.sondeo.descenso) ? `(${fmt1(ref.sondeo.descenso / 10).replace("−", "-")}°C/100m) ` : "";
@@ -1047,8 +1029,7 @@
         let t = `${fuertes[0] === fuertes[1] ? "a las " + fuertes[0] + " hs" : "de " + enRango(fuertes[0], fuertes[1])}, ${fmt1(med).replace(",0", "")} m/s`;
         if (max >= U.termicaFuerte) t += ", fuertes";
         const vientoArriba = Math.max(0, ...an[fuertes[0]].evals.map((e) => e.ws));
-        if (ciz) t += `, algo rotas arriba de ${fmtM(ciz.a.z)}`;
-        else if (max >= U.termicaFuerte && vientoArriba >= 25) t += ", turbulentas";
+        if (max >= U.termicaFuerte && vientoArriba >= 25) t += ", turbulentas";
         partes.push(t);
       }
       if (ref.sondeo && ref.sondeo.okT === false) partes.push("capa poco inestable");
@@ -1833,6 +1814,26 @@
     }
   });
 
+  // ---------- Navegación: "atrás" desde un día vuelve al Resumen ----------
+  function irATab(tab) {
+    const enDia = history.state && history.state.dia;
+    if (tab === "resumen") {
+      if (enDia) { history.back(); return; } // el popstate muestra el Resumen
+    } else if (enDia) {
+      history.replaceState({ dia: tab }, "");
+    } else {
+      history.pushState({ dia: tab }, "");
+    }
+    S.tab = tab;
+    render();
+  }
+  window.addEventListener("popstate", () => {
+    if (S.tab === "resumen") return;
+    S.tab = "resumen";
+    render();
+    window.scrollTo({ top: 0 });
+  });
+
   // ---------- Eventos ----------
   document.addEventListener("click", (ev) => {
     const b = ev.target.closest("[data-act]");
@@ -1875,13 +1876,11 @@
       pieVersion();
     }
     else if (act === "tab") {
-      S.tab = b.dataset.tab;
-      render();
+      irATab(b.dataset.tab);
       window.scrollTo({ top: 0 });
     } else if (act === "lugar") {
       // Desde el resumen: abre el día y baja hasta la tarjeta de ese lugar
-      S.tab = b.dataset.tab;
-      render();
+      irATab(b.dataset.tab);
       const el = document.getElementById(`card-${b.dataset.l}`);
       const top = document.querySelector(".top");
       if (el) {
@@ -1908,6 +1907,8 @@
   // ---------- Inicio ----------
   function iniciar() {
     aplicarExtras();
+    // Al recargar siempre se abre el Resumen: se limpia la marca de "día abierto" del historial
+    if (history.state && history.state.dia) history.replaceState(null, "");
     pieVersion();
     const c = leerCache();
     if (c) {
