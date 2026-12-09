@@ -173,7 +173,7 @@ window.CONFIG = {
 
     // Resumen del día
     resumenMaxFrases: 7,       // si hay más avisos, se omiten primero nubes y cambios de viento menores
-    capeSobredesarrollo: 1000, // J/kg: CAPE desde el que hay nubes de evolución...
+    capeSobredesarrollo: 1000, // J/kg: CAPE desde el que hay cúmulos congestus...
     liTormenta: -2,            // ...y con índice de levantamiento ≤ esto, tormentas posibles
     liTormentaFuerte: -4,      // ≤ esto (o CAPE ≥ capeTormentaFuerte): tormentas probables
     capeTormentaFuerte: 2000,

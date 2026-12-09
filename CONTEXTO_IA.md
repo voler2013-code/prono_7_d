@@ -1,6 +1,6 @@
 # Prono 7 días Córdoba — contexto para continuar el trabajo
 
-Documento de traspaso para otra IA (o persona) que siga desarrollando esta web app. Describe qué hace, cómo calcula cada cosa, qué decisiones tomó el usuario y por qué, y qué falta comprobar. Versión de la app al escribir esto: **1.28**.
+Documento de traspaso para otra IA (o persona) que siga desarrollando esta web app. Describe qué hace, cómo calcula cada cosa, qué decisiones tomó el usuario y por qué, y qué falta comprobar. Versión de la app al escribir esto: **1.29**.
 - **Navegación**: al abrir un día desde el Resumen se agrega una entrada al historial (`history.pushState`); entre días se reemplaza. El botón "atrás" del navegador o del teléfono, estando en un día, vuelve al Resumen; en el Resumen sale de la app como siempre.
 
 ---
@@ -139,7 +139,7 @@ Pulgares en pantalla: Despegue, Viento, Sondeo, Techo, Nubes, Lluvia (👍 ≥ 0
     5. **Techo**: evolución de la altura volable ("sube de X (h) a Y (h)", "baja a … a las …");
     6. **Nubes**: niebla (código 45/48), cúmulos desde X hs, "nublado/cubierto desde X hs (nubes medias 72% ~5.600 m)";
     7. **Lluvia acum.** 13-17hs: 5,1 mm (llovizna/chaparrones, prob. X%). Probabilidad de Open-Meteo o, si no hay, % de modelos con ≥ 0,2 mm;
-    8. **Tormentas**: riesgo con CAPE ≥ 1000 y lifted index ≤ −2 (o código de tormenta); la palabra sale de la probabilidad (% de modelos): < 30% "aisladas", 30–59% "posibles", ≥ 60% "probables". Se escribe "CAPE 1540" (sin unidades ni separador). Con CIN fuerte baja el riesgo. Si solo hay CAPE alto: **Sobredesarrollo**: nubes de evolución;
+    8. **Tormentas**: riesgo con CAPE ≥ 1000 y lifted index ≤ −2 (o código de tormenta); la palabra sale de la probabilidad (% de modelos): < 30% "aisladas", 30–59% "posibles", ≥ 60% "probables". Se escribe "CAPE 1540" (sin unidades ni separador). Con CIN fuerte baja el riesgo. Si solo hay CAPE alto: **Sobredesarrollo**: cúmulos congestus (desde v1.29; antes "nubes de evolución");
     9. **Entrada de Sur**: en 2–3 h el viento a 10 m pasa a S/SSO/SO, la T baja ≥ 3 °C y el viento sube ≥ 10 km/h o las rachas llegan a ≥ 30 km/h.
   - Ya no se muestran el párrafo "15 hs" (está en la tabla), el aviso "Terreno … > despegue …" ni el texto sobre el gráfico del sondeo.
   - Lugares con menos de 50%: plegados, con un párrafo breve: "**No volable:** las 2 causas que más restan. **Aprovechable:** mejor tramo con % ≥ 30 (o "Nada aprovechable")", y botón "Ver detalle".

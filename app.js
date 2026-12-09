@@ -935,7 +935,7 @@
 
 
 
-  // Riesgo convectivo de una hora: 0 nada, 1 nubes de evolución, 2 tormentas posibles, 3 probables
+  // Riesgo convectivo de una hora: 0 nada, 1 cúmulos congestus, 2 tormentas posibles, 3 probables
   function riesgoConvectivo(a) {
     const s = a.H.sup;
     const tapa = esNum(s.cin) && s.cin >= U.cinAlto * 2.5;
@@ -1120,7 +1120,7 @@
       const rSob = hs.filter((h) => riesgoConvectivo(an[h]) === 1);
       if (rSob.length) {
         const capeMax = Math.max(...rSob.map((h) => an[h].H.sup.cape).filter(esNum), 0);
-        F.push(["Sobredesarrollo", `: nubes de evolución desde ${rSob[0]} hs (CAPE ${Math.round(capeMax)}).`, 0]);
+        F.push(["Sobredesarrollo", `: cúmulos congestus desde ${rSob[0]} hs (CAPE ${Math.round(capeMax)}).`, 0]);
       }
     }
 
