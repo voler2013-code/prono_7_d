@@ -794,14 +794,21 @@
       .sort((a, b) => a.n.z - b.n.z);
     let evals = [];
     cfgs.forEach((x, i) => {
-      const evaluado = i === 0 || x.n.z <= techo.z;
-      const fuera = esNum(x.n.wd) ? gradosFuera(x.n.wd, dirsDe(x.cfg)) : 0;
-      const sDir = puntajeDir(fuera, i === 0 ? U.dirGradosCeroBase : U.dirGradosCero);
+      // El despegue (la altura más baja) se juzga con el viento de superficie (10 m),
+      // no con el nivel de presión de esa altura; las alturas de arriba, con su nivel.
+      const esBase = i === 0;
+      const usaSup = esBase && esNum(H.sup.wd) && esNum(H.sup.ws);
+      const wd = usaSup ? H.sup.wd : x.n.wd;
+      const ws = usaSup ? H.sup.ws : x.n.ws;
+      const z = esBase ? elev : x.n.z;
+      const evaluado = esBase || x.n.z <= techo.z;
+      const fuera = esNum(wd) ? gradosFuera(wd, dirsDe(x.cfg)) : 0;
+      const sDir = puntajeDir(fuera, esBase ? U.dirGradosCeroBase : U.dirGradosCero);
       const max = x.cfg.max;
-      const sVel = x.n.ws <= max ? 1 : clamp01(1 - (x.n.ws - max) / ((U.velFactorCero - 1) * max));
+      const sVel = ws <= max ? 1 : clamp01(1 - (ws - max) / ((U.velFactorCero - 1) * max));
       evals.push({
-        p: x.cfg.hPa, z: x.n.z, ws: x.n.ws, wd: x.n.wd, max, dirs: x.cfg.dirs,
-        fuera, sDir, sVel, s: sDir * sVel, evaluado, base: i === 0,
+        p: esBase ? null : x.cfg.hPa, z, ws, wd, max, dirs: x.cfg.dirs,
+        fuera, sDir, sVel, s: sDir * sVel, evaluado, base: esBase,
       });
     });
     if (!evals.length && L.viento.length && esNum(H.sup.ws)) {

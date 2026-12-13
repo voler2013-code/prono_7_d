@@ -1,6 +1,7 @@
 # Prono 7 días Córdoba — contexto para continuar el trabajo
 
-Documento de traspaso para otra IA (o persona) que siga desarrollando esta web app. Describe qué hace, cómo calcula cada cosa, qué decisiones tomó el usuario y por qué, y qué falta comprobar. Versión de la app al escribir esto: **1.29**.
+Documento de traspaso para otra IA (o persona) que siga desarrollando esta web app. Describe qué hace, cómo calcula cada cosa, qué decisiones tomó el usuario y por qué, y qué falta comprobar. Versión de la app al escribir esto: **1.30**.
+- **Despegue con viento de superficie (v1.30)**: la altura más baja configurada (el despegue) se evalúa con el viento a 10 m (`H.sup.wd`/`H.sup.ws`), no con el nivel de presión de esa altura; usa igual su `max` y sus `dirs`. Las alturas de arriba (calidad "viento en altura") siguen con su nivel de presión. En el `base` eval `p` es `null` y `z` es la elevación, así que su punto va en la fila «suelo», que ya mostraba el viento de 10 m: ahora el punto y el texto coinciden.
 - **Navegación**: al abrir un día desde el Resumen se agrega una entrada al historial (`history.pushState`); entre días se reemplaza. El botón "atrás" del navegador o del teléfono, estando en un día, vuelve al Resumen; en el Resumen sale de la app como siempre.
 
 ---
