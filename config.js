@@ -34,7 +34,8 @@ window.CONFIG = {
   nivelesAltos: [450, 400, 350, 300, 250, 200],
 
   dias: 7,          // hoy + 6
-  horaRef: 15,      // hora del % de cada lugar
+  horaRef: 15,      // hora de referencia (sondeo, techo, resumen del día)
+  horasPct: [13, 14, 15], // el % mostrado de cada lugar es el promedio del % de estas horas
   horaIni: 9,       // evolución del día
   horaFin: 18,
   cacheMinutos: 120,

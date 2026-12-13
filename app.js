@@ -1375,22 +1375,31 @@
     $("#vista").innerHTML = S.tab === "resumen" ? htmlResumen(dias) : htmlDia(S.tab);
   }
 
+  // % mostrado de un lugar: promedio del % de las horas de C.horasPct (p. ej. 13, 14 y 15 hs)
+  function pctProm(an) {
+    const hrs = C.horasPct && C.horasPct.length ? C.horasPct : [C.horaRef];
+    const v = hrs.map((h) => an[h] && an[h].pct).filter(esNum);
+    if (!v.length) return an[C.horaRef] ? an[C.horaRef].pct : 0;
+    return Math.round(v.reduce((s, x) => s + x, 0) / v.length);
+  }
+
   function ordenados(f) {
     return C.lugares
-      .map((L) => ({ L, a: S.R[L.id] && S.R[L.id][f] && S.R[L.id][f].an[C.horaRef] }))
-      .sort((x, y) => (y.a ? y.a.pct : -1) - (x.a ? x.a.pct : -1));
+      .map((L) => { const an = S.R[L.id] && S.R[L.id][f] && S.R[L.id][f].an; const a = an && an[C.horaRef];
+        return { L, a, pm: a ? pctProm(an) : null }; })
+      .sort((x, y) => (esNum(y.pm) ? y.pm : -1) - (esNum(x.pm) ? x.pm : -1));
   }
 
   function htmlResumen(dias) {
     const filas = dias.map((f) => {
       const d = infoDia(f);
-      const chips = ordenados(f).map(({ L, a }) => a
-        ? `<span class="chip" style="--h:${hue(a.pct)}" data-act="lugar" data-tab="${f}" data-l="${L.id}">${esc(L.nombre)}${L.extra ? ` <i class="ex">extra</i>` : ""} <b>${a.pct}</b></span>`
+      const chips = ordenados(f).map(({ L, a, pm }) => a
+        ? `<span class="chip" style="--h:${hue(pm)}" data-act="lugar" data-tab="${f}" data-l="${L.id}">${esc(L.nombre)}${L.extra ? ` <i class="ex">extra</i>` : ""} <b>${pm}</b></span>`
         : `<span class="chip sd" data-act="lugar" data-tab="${f}" data-l="${L.id}">${esc(L.nombre)} —</span>`).join("");
       return `<li><button class="dia-fila" data-act="tab" data-tab="${f}">
         <span class="dia-n">${d.corto}<small>${d.sub}</small></span><span class="chips">${chips}</span></button></li>`;
     }).join("");
-    return `<h2 class="tit">Próximos ${dias.length} días · ${C.horaRef} hs</h2>
+    return `<h2 class="tit">Próximos ${dias.length} días</h2>
       <p class="nota">% de vuelo por lugar, de mayor a menor. Tocá un día o un lugar para ver el detalle.</p>
       <ol class="dias">${filas}</ol>${htmlExtras()}`;
   }
@@ -1398,7 +1407,7 @@
   function htmlDia(f) {
     const d = infoDia(f);
     const cards = ordenados(f).map(({ L }) => htmlTarjeta(L, f)).join("");
-    return `<h2 class="tit">${d.largo} · ${C.horaRef} hs</h2>${cards}`;
+    return `<h2 class="tit">${d.largo}</h2>${cards}`;
   }
 
   function htmlTimeline(L, f, hSel) {
@@ -1420,12 +1429,13 @@
       return `<section class="card" id="card-${L.id}"><header class="card-h"><div class="pct sd">—</div>
         <div><h3>${esc(L.nombre)}</h3><div class="sub">Sin datos para este día</div></div></header></section>`;
     }
+    const pm = pctProm(D.an);
     const k = `${L.id}|${f}`;
     const hSel = S.hora[k] || C.horaRef;
     const a = D.an[hSel] || a15;
-    const plegado = a15.pct < 50 && !S.ampliado[k];
+    const plegado = pm < 50 && !S.ampliado[k];
     const head = `<header class="card-h">
-      <div class="pct" style="--h:${hue(a15.pct)}">${a15.pct}<small>%</small></div>
+      <div class="pct" style="--h:${hue(pm)}">${pm}<small>%</small></div>
       <div class="card-t"><h3>${esc(L.nombre)}</h3>
         <span class="sub">${etiquetaTecho(a15.techo)}: ${fmtTecho(a15.techo)} · Altura volable: ${fmtVolable(a15.zVol)} · confianza ${a15.conf.nivel} · ${a15.conf.n} modelos</span></div></header>`;
 
@@ -1438,7 +1448,7 @@
     return `<section class="card" id="card-${L.id}">${head}
       ${htmlTimeline(L, f, hSel)}
       ${htmlDetalle(L, a, D.resumen)}
-      ${a15.pct < 50 ? `<button class="btn-sec ancho" data-act="plegar" data-k="${k}">Ocultar detalle</button>` : ""}
+      ${pm < 50 ? `<button class="btn-sec ancho" data-act="plegar" data-k="${k}">Ocultar detalle</button>` : ""}
     </section>`;
   }
 

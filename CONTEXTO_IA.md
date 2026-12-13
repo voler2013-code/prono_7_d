@@ -1,6 +1,7 @@
 # Prono 7 días Córdoba — contexto para continuar el trabajo
 
-Documento de traspaso para otra IA (o persona) que siga desarrollando esta web app. Describe qué hace, cómo calcula cada cosa, qué decisiones tomó el usuario y por qué, y qué falta comprobar. Versión de la app al escribir esto: **1.30**.
+Documento de traspaso para otra IA (o persona) que siga desarrollando esta web app. Describe qué hace, cómo calcula cada cosa, qué decisiones tomó el usuario y por qué, y qué falta comprobar. Versión de la app al escribir esto: **1.31**.
+- **% mostrado = promedio 13–15 hs (v1.31)**: el número grande de la tarjeta, los chips del Resumen y el orden del ranking usan `pctProm(an)` = promedio del % de las horas de `C.horasPct` (`[13, 14, 15]`). El detalle (tabla, resumen del día, sondeo, techo, confianza) sigue siendo el de `horaRef` (15 hs), y la barra horaria muestra el % de cada hora. Los títulos "Próximos N días" y el del día ya no llevan "· 15 hs".
 - **Despegue con viento de superficie (v1.30)**: la altura más baja configurada (el despegue) se evalúa con el viento a 10 m (`H.sup.wd`/`H.sup.ws`), no con el nivel de presión de esa altura; usa igual su `max` y sus `dirs`. Las alturas de arriba (calidad "viento en altura") siguen con su nivel de presión. En el `base` eval `p` es `null` y `z` es la elevación, así que su punto va en la fila «suelo», que ya mostraba el viento de 10 m: ahora el punto y el texto coinciden.
 - **Navegación**: al abrir un día desde el Resumen se agrega una entrada al historial (`history.pushState`); entre días se reemplaza. El botón "atrás" del navegador o del teléfono, estando en un día, vuelve al Resumen; en el Resumen sale de la app como siempre.
 
