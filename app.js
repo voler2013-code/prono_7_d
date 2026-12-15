@@ -1856,6 +1856,8 @@
     const b = ev.target.closest("[data-act]");
     if (!b) return;
     const act = b.dataset.act;
+    // Si se acaba de arrastrar el dedo por la barra horaria, el detalle ya se pintó: no repintar la tarjeta
+    if (act === "hora" && Date.now() - finBarrido < 600) return;
     if (act === "actualizar") actualizar();
     else if (act === "ex-nuevo") { S.form = formDesde(null); S.msgExtras = ""; repintarExtras(); }
     else if (act === "ex-editar") {
@@ -1920,6 +1922,56 @@
       if (el && L) el.outerHTML = htmlTarjeta(L, f);
     }
   });
+
+  // ---------- Barrido horizontal: arrastrar el dedo por la barra horaria anima el detalle ----------
+  // Repinta en el lugar solo el detalle (tabla + sondeo) de una tarjeta, sin rehacer toda la vista.
+  function pintarHoraEn(card, L, f, h) {
+    const D = S.R[L.id] && S.R[L.id][f];
+    if (!D || !D.an[h]) return;
+    S.hora[`${L.id}|${f}`] = h;
+    S.ampliado[`${L.id}|${f}`] = true;
+    card.querySelectorAll(".timeline .th").forEach((t) => t.classList.toggle("sel", +t.dataset.h === h));
+    const det = card.querySelector(".det");
+    if (!det) return;
+    const tmp = document.createElement("div");
+    tmp.innerHTML = htmlDetalle(L, D.an[h], D.resumen);
+    if (tmp.firstElementChild) det.replaceWith(tmp.firstElementChild);
+  }
+
+  let barrido = null, finBarrido = 0;
+  function horaBajoX(tl, x) {
+    const ths = [...tl.querySelectorAll(".th")].filter((t) => esNum(+t.dataset.h));
+    if (!ths.length) return null;
+    for (const t of ths) { const r = t.getBoundingClientRect(); if (x >= r.left && x <= r.right) return t; }
+    let mejor = null; // fuera de rango: el extremo más cercano
+    ths.forEach((t) => { const r = t.getBoundingClientRect(); const d = Math.min(Math.abs(x - r.left), Math.abs(x - r.right)); if (!mejor || d < mejor.d) mejor = { t, d }; });
+    return mejor && mejor.t;
+  }
+  function moverBarrido(x) {
+    if (!barrido) return;
+    const t = horaBajoX(barrido.tl, x);
+    if (!t) return;
+    const h = +t.dataset.h;
+    if (h === barrido.h) return;
+    barrido.h = h;
+    pintarHoraEn(barrido.card, barrido.L, barrido.f, h);
+  }
+  document.addEventListener("pointerdown", (ev) => {
+    const t = ev.target.closest && ev.target.closest(".timeline .th");
+    if (!t || t.classList.contains("sd")) return;
+    const card = t.closest(".card");
+    const tl = t.closest(".timeline");
+    if (!card || !tl || !card.querySelector(".det")) return; // solo tarjetas expandidas (con detalle)
+    const L = C.lugares.find((l) => l.id === t.dataset.l);
+    if (!L) return;
+    barrido = { card, tl, L, f: t.dataset.f, h: null };
+    try { tl.setPointerCapture(ev.pointerId); } catch (e) {}
+    moverBarrido(ev.clientX);
+  });
+  document.addEventListener("pointermove", (ev) => { if (barrido) moverBarrido(ev.clientX); });
+  function terminarBarrido() { if (barrido) { finBarrido = Date.now(); barrido = null; } }
+  document.addEventListener("pointerup", terminarBarrido);
+  document.addEventListener("pointercancel", terminarBarrido);
 
   // ---------- Inicio ----------
   function iniciar() {
