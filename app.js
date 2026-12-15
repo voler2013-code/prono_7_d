@@ -1447,7 +1447,7 @@
     }
     return `<section class="card" id="card-${L.id}">${head}
       ${htmlTimeline(L, f, hSel)}
-      ${htmlDetalle(L, a, D.resumen)}
+      ${htmlDetalle(L, a, D.resumen, filasFijas(D))}
       ${pm < 50 ? `<button class="btn-sec ancho" data-act="plegar" data-k="${k}">Ocultar detalle</button>` : ""}
     </section>`;
   }
@@ -1465,49 +1465,67 @@
     return `<div class="resumen"><p><span class="etq etq-resto">Resumen del día</span> ${fr}</p></div>`;
   }
 
-  function htmlDetalle(L, a, resumen) {
+  // Niveles (presiones) a mostrar en la tabla, iguales para TODAS las horas del día:
+  // de un nivel por encima del techo máximo del día hasta el más bajo sobre el terreno.
+  // Así la tabla tiene siempre el mismo alto y el sondeo no salta al deslizar el dedo.
+  function filasFijas(D) {
+    const hrs = Object.keys(D.an).map(Number).filter((h) => D.an[h]);
+    if (!hrs.length) return [];
+    const elev = D.an[hrs[0]].elev;
+    const refZ = {};
+    hrs.forEach((h) => (D.an[h].H.niv || []).forEach((n) => {
+      if (esNum(n.z) && esNum(n.p)) refZ[n.p] = Math.max(esNum(refZ[n.p]) ? refZ[n.p] : -Infinity, n.z);
+    }));
+    const zTope = Math.max(...hrs.map((h) => D.an[h].techo.z));
+    let ps = Object.keys(refZ).map(Number)
+      .filter((p) => refZ[p] > elev + 50)      // sobre el terreno
+      .sort((a, b) => refZ[b] - refZ[a]);       // de mayor a menor altura
+    const iTope = ps.findIndex((p) => refZ[p] <= zTope + 1); // primer nivel en/bajo el techo máx
+    if (iTope > 0) ps = ps.slice(iTope - 1);    // incluye un nivel por encima del techo máx
+    return ps;
+  }
+
+  function htmlDetalle(L, a, resumen, ps) {
     const nombres = { despegue: "Despegue", viento: "Viento", sondeo: "Sondeo", techo: "Techo", nubes: "Nubes", lluvia: "Lluvia" };
     const chips = Object.keys(nombres).map((k) => {
       const n = k === "sondeo" ? nivelSondeo(a.sondeo) : nivelParte(a.partes[k] ?? 1);
       const h = n === "bien" ? 110 : n === "medio" ? 50 : 5;
       return `<span class="parte" style="--h:${h}">${nombres[k]} <span class="emo">${U.emojis[n]}</span></span>`;
     }).join("");
-    const nota = a.hora !== C.horaRef ? `<div class="viendo">Viendo las ${a.hora} hs · ${a.pct}% a esa hora</div>` : "";
+    // Siempre presente (misma altura en todas las horas) para que el sondeo no salte al deslizar
+    const nota = `<div class="viendo">Viendo las ${a.hora} hs · ${a.pct}%</div>`;
 
-    // Tabla: niveles sobre el terreno hasta el techo + uno por encima
+    // Tabla: lista fija de niveles del día (misma cantidad de filas en todas las horas),
+    // con los datos de ESTA hora; la línea del techo se ubica según el techo de la hora.
     const evalPorP = {};
     a.evals.forEach((e) => { if (e.p) evalPorP[e.p] = e; });
-    // Solo niveles por encima del suelo (los configurados que quedan debajo se evalúan igual)
-    const sobre = a.H.niv.filter((n) => esNum(n.z) && (n.z > a.elev + 50 || (evalPorP[n.p] && evalPorP[n.p].evaluado && n.z > a.elev)))
-      .sort((x, y) => x.z - y.z);
-    const visible = (n) => n.z > a.elev && Math.round(n.z / 100) !== Math.round(a.elev / 100);
-    const i0 = sobre.findIndex((n) => n.z > a.techo.z + 1);
-    const vis = (i0 < 0 ? sobre : sobre.slice(0, i0 + 1)).reverse();
+    const nivPorP = {};
+    (a.H.niv || []).forEach((n) => { if (esNum(n.p)) nivPorP[n.p] = n; });
+    const lista = ps && ps.length ? ps : filasFijas({ an: { [a.hora]: a } });
     let filas = "", sepPuesto = false;
-    vis.forEach((n) => {
-      if (!sepPuesto && n.z <= a.techo.z + 1) {
+    lista.forEach((p) => {
+      const n = nivPorP[p] || { p };
+      const z = esNum(n.z) ? n.z : null;
+      if (!sepPuesto && (z === null || z <= a.techo.z + 1)) {
         filas += `<tr class="sep"><td colspan="7">${etiquetaTecho(a.techo)}: ${fmtTecho(a.techo)} · Altura volable: ${fmtVolable(a.zVol)}</td></tr>`;
         sepPuesto = true;
       }
-      // Solo pantalla: si redondeada coincide con la del suelo, no se muestra la fila
-      // (los cálculos no cambian)
-      if (!visible(n)) return;
-      const e = evalPorP[n.p];
+      const e = evalPorP[p];
       const punto = e && e.evaluado
         ? `<i class="pt" style="--h:${hue(100 * e.s)}" title="${Math.round(100 * e.s)}% · útiles: ${esc(e.dirs)} · máx ${e.max} km/h"></i>` : "";
-      filas += `<tr class="${n.z > a.techo.z + 1 ? "arriba" : ""}"><td>${punto}${fmtM(n.z)}</td>
+      const arriba = z !== null && z > a.techo.z + 1;
+      filas += `<tr class="${arriba ? "arriba" : ""}"><td>${punto}${esNum(z) ? fmtM(z) : "—"}</td>
         <td>${esNum(n.ws) ? Math.round(n.ws) : "—"}</td>
         <td>${esNum(n.T) ? Math.round(n.T) + "°" : "—"}</td>
         <td>${esNum(n.RH) ? Math.round(n.RH) + "%" : "—"}</td>
         <td><span class="dir">${flecha(n.wd)}${dirLabel(n.wd)}</span></td>
         <td class="nub"${esNum(n.cc) ? ` style="--a:${(Math.max(0, Math.min(100, n.cc)) / 100).toFixed(2)}"` : ""}>${esNum(n.cc) ? Math.round(n.cc) + "%" : ""}</td>
-        <td class="term">${esNum(a.termicas[n.p]) ? fmt1(Math.round(valorTermica(a.termicas[n.p]) * 10) / 10 || 0) : ""}</td></tr>`;
+        <td class="term">${esNum(a.termicas[p]) ? fmt1(Math.round(valorTermica(a.termicas[p]) * 10) / 10 || 0) : ""}</td></tr>`;
     });
     if (!sepPuesto) filas += `<tr class="sep"><td colspan="7">${etiquetaTecho(a.techo)}: ${fmtTecho(a.techo)} · Altura volable: ${fmtVolable(a.zVol)}</td></tr>`;
     const s = a.H.sup;
-    // Si el nivel del despegue no se muestra (queda en el suelo o debajo), su punto va en la fila del suelo
-    const bs = a.base && a.base.p ? a.H.niv.find((n) => n.p === a.base.p) : null;
-    const puntoSuelo = a.base && (!bs || !visible(bs))
+    // El despegue se juzga con el viento de superficie, así que su punto va siempre en la fila del suelo
+    const puntoSuelo = a.base
       ? `<i class="pt" style="--h:${hue(100 * a.base.s)}" title="${Math.round(100 * a.base.s)}% · útiles: ${esc(a.base.dirs)} · máx ${a.base.max} km/h"></i>` : "";
     filas += `<tr class="suelo"><td>${puntoSuelo}${fmtM(a.elev)} <span class="tag">suelo</span></td>
       <td>${esNum(s.ws) ? Math.round(s.ws) : "—"}${esNum(s.gust) ? ` <small class="racha">r ${Math.round(s.gust)}</small>` : ""}</td>
@@ -1934,7 +1952,7 @@
     const det = card.querySelector(".det");
     if (!det) return;
     const tmp = document.createElement("div");
-    tmp.innerHTML = htmlDetalle(L, D.an[h], D.resumen);
+    tmp.innerHTML = htmlDetalle(L, D.an[h], D.resumen, filasFijas(D));
     if (tmp.firstElementChild) det.replaceWith(tmp.firstElementChild);
   }
 
