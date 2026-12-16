@@ -997,9 +997,11 @@
       if (fuerte) F.push(["Cambio viento despegue", `: sube a ${Math.round(despegue(an[fuerte]).ws)} km/h desde las ${fuerte} hs.`, 0]);
     }
 
-    // Viento: cambios bruscos
+    // Viento: cambios bruscos (solo dentro de la franja 12–18 hs)
+    const vv = U.vientoVentana || [12, 18];
     const vtxt = [];
     for (const h of hs) {
+      if (h < vv[0] || h + 2 > vv[1]) continue;
       const a = an[h], b = an[h + 2];
       if (!b || vtxt.length >= 1) continue;
       for (const ea of a.evals) {
@@ -1016,7 +1018,6 @@
     // Aumento general de viento: en la franja, mayoría de alturas volables (suelo→altura volable) por
     // encima de su umbral de velocidad (usa el max de cada nivel, así se adapta si se cambian los umbrales).
     if (vol.length) {
-      const vv = U.vientoVentana || [12, 18];
       const fac = esNum(U.vientoSobreFactor) ? U.vientoSobreFactor : 1.1;
       const capa = (a) => a.evals.filter((e) => e.evaluado && esNum(e.ws) && e.z <= a.zVol + 1);
       let arranque = null;
