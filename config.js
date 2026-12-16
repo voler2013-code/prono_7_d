@@ -187,6 +187,8 @@ window.CONFIG = {
     surRacha: 30,
     cambioVel: 10,             // km/h en 2 h
     cambioDir: 45,             // grados en 2 h
+    vientoVentana: [12, 18],   // franja donde se busca el "aumento general" de viento
+    vientoSobreFactor: 1.1,    // un nivel pasa su umbral de velocidad si ws >= max * este factor
     lluviaHoraAviso: 0.5,      // mm acumulados para avisar "Lluvia acum." en el resumen
     lluviaHoraMin: 0.1,        // mm/h para contar una hora como "con lluvia"
 

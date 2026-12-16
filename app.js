@@ -1013,6 +1013,29 @@
         }
       }
     }
+    // Aumento general de viento: en la franja, mayoría de alturas volables (suelo→altura volable) por
+    // encima de su umbral de velocidad (usa el max de cada nivel, así se adapta si se cambian los umbrales).
+    if (vol.length) {
+      const vv = U.vientoVentana || [12, 18];
+      const fac = esNum(U.vientoSobreFactor) ? U.vientoSobreFactor : 1.1;
+      const capa = (a) => a.evals.filter((e) => e.evaluado && esNum(e.ws) && e.z <= a.zVol + 1);
+      let arranque = null;
+      for (const h of hs.filter((x) => x >= vv[0] && x <= vv[1] && an[x])) {
+        const niv = capa(an[h]).filter((e) => esNum(e.max));
+        if (niv.length < 2) continue;
+        const pasados = niv.filter((e) => e.ws >= e.max * fac).length;
+        if (pasados >= Math.floor(niv.length / 2) + 1) { arranque = h; break; }
+      }
+      if (arranque !== null) {
+        let pico = arranque, picoWs = -1;
+        for (const h of hs.filter((x) => x >= arranque && x <= vv[1] && an[x])) {
+          const ws = capa(an[h]).map((e) => e.ws);
+          const mx = ws.length ? Math.max(...ws) : -1;
+          if (mx > picoWs) { picoWs = mx; pico = h; }
+        }
+        vtxt.push(`aumento general (hasta ${Math.round(picoWs)} km/h; ${pico} hs) desde las ${arranque} hs`);
+      }
+    }
     if (vtxt.length) F.push(["Viento", `: ${vtxt.join("; ")}.`, 2]);
 
     // Sondeo: descenso de temperatura a las 15 hs (mediana de modelos), luego arranque, fuerza y turbulencia
