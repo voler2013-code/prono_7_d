@@ -105,7 +105,7 @@
       `?latitude=${lat}&longitude=${lon}` +
       `&hourly=${variables(reducido).join(",")}` +
       `&models=${modelo}&timezone=${encodeURIComponent(TZ)}` +
-      `&forecast_days=${C.dias}&wind_speed_unit=kmh`;
+      `&forecast_days=${C.dias}${C.diasAtras ? `&past_days=${C.diasAtras}` : ""}&wind_speed_unit=kmh`;
   }
 
   const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -155,7 +155,7 @@
     const lon = C.lugares.map((l) => l.lon).join(",");
     return "https://api.open-meteo.com/v1/forecast" +
       `?latitude=${lat}&longitude=${lon}&hourly=${vars.join(",")}` +
-      `&models=${modelo}&timezone=${encodeURIComponent(TZ)}&forecast_days=${C.dias}`;
+      `&models=${modelo}&timezone=${encodeURIComponent(TZ)}&forecast_days=${C.dias}${C.diasAtras ? `&past_days=${C.diasAtras}` : ""}`;
   }
   async function descargarExtra(modelo, srv) {
     const todas = ["sensible_heat_flux", "shortwave_radiation", "boundary_layer_height",
@@ -489,7 +489,7 @@
       A.lugares[L.id] = { elev: Math.round(elev || 0), times: times.map((t) => t.slice(0, 13)), pp, horas };
     });
     const uno = Object.values(A.lugares)[0];
-    if (uno) A.dias = [...new Set(uno.times.map((t) => t.slice(0, 10)))].slice(0, C.dias);
+    if (uno) A.dias = [...new Set(uno.times.map((t) => t.slice(0, 10)))].slice(0, C.dias + (C.diasAtras || 0));
     return A;
   }
 
@@ -1288,16 +1288,21 @@
     const hoy = hoyAR();
     const [hy, hm, hd] = hoy.split("-").map(Number);
     const dif = Math.round((dt - new Date(hy, hm - 1, hd)) / 86400000);
-    const corto = dif === 0 ? "Hoy" : dif === 1 ? "Mañana" : `${cap(DIAS_C[dt.getDay()])} ${d}`;
+    const corto = dif === 0 ? "Hoy" : dif === 1 ? "Mañana" : dif === -1 ? "Ayer" : `${cap(DIAS_C[dt.getDay()])} ${d}`;
     return { corto, largo: `${DIAS_L[dt.getDay()]} ${d}/${m}`, sub: `${DIAS_C[dt.getDay()]} ${d}/${m}` };
   }
   function diasVisibles() {
     const hoy = hoyAR();
     return S.A ? S.A.dias.filter((f) => f >= hoy) : [];
   }
+  // Días hacia atrás (p. ej. "Ayer"), más antiguos primero; van antes de Resumen en las solapas
+  function diasAtras() {
+    const hoy = hoyAR();
+    return S.A ? S.A.dias.filter((f) => f < hoy).sort() : [];
+  }
 
   function firma() {
-    return JSON.stringify([C.modelos, C.niveles, C.nivelesAltos, C.dias, C.horaIni, C.horaFin, C.modeloSondeo,
+    return JSON.stringify([C.modelos, C.niveles, C.nivelesAltos, C.dias, C.diasAtras, C.horaIni, C.horaFin, C.modeloSondeo,
       C.lugares.map((l) => [l.id, l.lat, l.lon, l.viento.map((v) => v.hPa), l.techoMinHPa])]);
   }
   function leerCache() {
@@ -1392,10 +1397,19 @@
     if (!S.A) return;
     if (!S.cargando) $("#estado").innerHTML = htmlEstadoListo();
     const dias = diasVisibles();
-    if (S.tab !== "resumen" && !dias.includes(S.tab)) S.tab = "resumen";
-    $("#tabs").innerHTML = [`<button data-act="tab" data-tab="resumen" class="${S.tab === "resumen" ? "on" : ""}">Resumen</button>`]
-      .concat(dias.map((f) => `<button data-act="tab" data-tab="${f}" class="${S.tab === f ? "on" : ""}">${infoDia(f).corto}</button>`))
+    const atras = diasAtras();
+    if (S.tab !== "resumen" && !dias.includes(S.tab) && !atras.includes(S.tab)) S.tab = "resumen";
+    const botonDia = (f) => `<button data-act="tab" data-tab="${f}" class="${S.tab === f ? "on" : ""}">${infoDia(f).corto}</button>`;
+    const tabs = $("#tabs");
+    tabs.innerHTML = atras.map(botonDia)
+      .concat(`<button data-act="tab" data-tab="resumen" class="${S.tab === "resumen" ? "on" : ""}">Resumen</button>`)
+      .concat(dias.map(botonDia))
       .join("");
+    // Resumen arranca pegado a la izquierda: "Ayer" queda oculto y se ve deslizando el dedo
+    if (S.tab === "resumen") {
+      const rb = tabs.querySelector('[data-tab="resumen"]');
+      if (rb) tabs.scrollLeft = rb.offsetLeft;
+    }
     $("#vista").innerHTML = S.tab === "resumen" ? htmlResumen(dias) : htmlDia(S.tab);
   }
 

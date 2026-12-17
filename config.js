@@ -34,6 +34,7 @@ window.CONFIG = {
   nivelesAltos: [450, 400, 350, 300, 250, 200],
 
   dias: 7,          // hoy + 6
+  diasAtras: 1,     // días hacia atrás (pestaña "Ayer"); 0 = ninguno
   horaRef: 15,      // hora de referencia (sondeo, techo, resumen del día)
   horasPct: [13, 14, 15], // el % mostrado de cada lugar es el promedio del % de estas horas
   horaIni: 9,       // evolución del día
